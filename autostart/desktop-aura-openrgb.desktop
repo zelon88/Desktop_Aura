@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=OpenRGB (Desktop-Aura)
+Comment=OpenRGB in the tray with its SDK server on, for Desktop-Aura's case lighting
+Exec=openrgb --startminimized --server
+TryExec=openrgb
+Icon=org.openrgb.OpenRGB
+Terminal=false
+X-LXQt-Need-Tray=true

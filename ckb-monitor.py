@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
-ckb-monitor.py: live system meters on a Corsair keyboard, drawn by ckb-next's
-Pipe animation.
+ckb-monitor.py: Desktop-Aura's lights. Live system meters on a Corsair keyboard,
+drawn by ckb-next's Pipe animation, and temperature colors on the case lighting
+that OpenRGB drives.
 
-Meters
+Keyboard meters
   Each meter is a bar: more keys light as the value rises, and the whole bar
   shifts green > yellow > orange > red with it. The leading key fades in between
   steps and every meter glides (quick to rise, slower to fall), so nothing jumps.
@@ -25,6 +26,18 @@ Meters
   On start every meter sweeps up and back down once, a quick check that all the
   keys light. --test lights each key in turn and prints its name.
 
+Case lighting (OpenRGB)
+  Each light takes the green > red color of a temperature: CPU, GPU, memory or
+  case. A light at or past the red end of its scale pulses. RGB_LAYOUT below
+  says which light shows what; a strip can be split into bands, one per metric.
+  Memory and case need a sensor the kernel can read. With no DIMM sensor the
+  memory light shows memory use instead; with no case sensor on the board the
+  case light follows the hottest NVMe drive. --temps shows what was picked.
+  OpenRGB has to be running with its SDK server on (openrgb --server, or Start
+  Server on its SDK Server tab). Until it is, the keyboard carries on alone and
+  OpenRGB is tried again every few seconds. Stopping leaves the lights as they
+  were.
+
 Setup and layering
   In ckb-next, add a Pipe animation to the mode (fifonum 0 = /tmp/ckbpipe000)
   and give it the keys above. A key with nothing to show is transparent, so you
@@ -34,12 +47,15 @@ Setup and layering
 
 Usage
   ckb-monitor.py                run
+  ckb-monitor.py --no-rgb       run, keyboard only
   ckb-monitor.py --test         light each key in turn and print its name
+  ckb-monitor.py --temps        print the temperatures and where they come from
+  ckb-monitor.py --rgb-list     print OpenRGB's devices and zones, and what each shows
   ckb-monitor.py --pipe PATH    use another Pipe FIFO
-  ckb-monitor.py --dry-run      print frames instead of sending them
+  ckb-monitor.py --dry-run      print keyboard frames instead of sending them
   ckb-monitor.py --dry-run --once   print a single frame of current values
 
-Colors, speeds and full-scale points are constants below.
+Colors, speeds, scales and the case-lighting layout are constants below.
 """
 
 import argparse
@@ -48,7 +64,9 @@ import glob
 import math
 import os
 import re
+import select
 import signal
+import socket
 import stat
 import struct
 import subprocess
@@ -121,6 +139,57 @@ HEARTBEAT_PERIOD = (2.4, 0.7)  # seconds per beat at idle and at full CPU
 HEARTBEAT_ALPHA = 0.6
 KEY_TEST_STEP = 0.35  # seconds per key in --test
 
+# --- Case lighting (OpenRGB) -------------------------------------------------
+
+OPENRGB_HOST, OPENRGB_PORT = "127.0.0.1", 6742
+RGB_HZ = 10           # color updates per second, at most; unchanged colors aren't re-sent
+RGB_RESEND = 5.0      # seconds; send the colors anyway this often
+RGB_RETRY = 5.0       # seconds between attempts to reach OpenRGB
+RGB_BRIGHTNESS = 1.0  # 0-1, scales every color sent to OpenRGB
+TEMP_HZ = 1           # temperature reads per second
+TEMP_MOTION = 2.0     # seconds; how quickly a light follows its temperature
+UNKNOWN_COLOR = (24, 24, 24)  # a light whose metric can't be read
+
+# Which light shows what. Device and zone names are OpenRGB's (--rgb-list prints
+# them); zone "*" means every zone of the device. One metric colors the whole
+# zone. Several split it into equal bands, first metric at the first LED; a
+# fourth item repeats the bands every that many LEDs. Later lines win where two
+# cover the same LED. Metrics: cpu, gpu, mem, case.
+BANDS = ("cpu", "gpu", "mem", "case")
+RGB_LAYOUT = [
+    ("AMD Wraith Prism", "*", "cpu"),
+    ("X570 AORUS ULTRA", "LED_CPU", "cpu"),
+    ("X570 AORUS ULTRA", "PCI-E Accent", "gpu"),
+    ("X570 AORUS ULTRA", "I/O Cover", "mem"),
+    ("X570 AORUS ULTRA", "LED_C1/LED_C2", "case"),
+    ("X570 AORUS ULTRA", "D_LED1", BANDS),
+    # OpenRGB has this header sized to 90 LEDs (three 30-LED segments); repeating
+    # every 30 shows all four bands on a 30-LED strip, wherever it starts.
+    ("X570 AORUS ULTRA", "D_LED2", BANDS, 30),
+]
+
+# Temperature (°C) at the green and the red end of each metric's scale.
+TEMP_SCALE = {
+    "cpu": (40.0, 85.0),   # Ryzen Tdie / Intel package
+    "gpu": (35.0, 85.0),
+    "mem": (30.0, 70.0),   # DIMM sensor
+    "case": (25.0, 50.0),  # board sensor
+    "nvme": (30.0, 70.0),  # case stand-in: the hottest NVMe drive
+}
+# Pick a sensor by hand: metric -> (hwmon chip, label), as --temps and `sensors`
+# name them. Example, once a board sensor driver is loaded:
+#   SENSOR_OVERRIDES = {"case": ("it8792", "temp3")}
+SENSOR_OVERRIDES = {}
+CPU_SENSORS = [  # first one present wins
+    ("k10temp", "Tdie"), ("zenpower", "Tdie"), ("k10temp", "Tctl"),
+    ("coretemp", "Package id 0"), ("cpu_thermal", "temp1"),
+]
+DIMM_CHIPS = ("jc42", "spd5118")
+CASE_LABEL_RE = re.compile(r"system|systin|ambient|case|motherboard", re.I)
+NOT_CASE_CHIP_RE = re.compile(  # chips whose sensors never measure the case air
+    r"k10temp|zenpower|coretemp|cpu_thermal|amdgpu|nouveau|nvme|drivetemp|jc42|spd5118"
+    r"|acpitz|iwlwifi.*")
+
 # --- Sources -----------------------------------------------------------------
 
 NVME_RE = re.compile(r"nvme\d+n\d+")
@@ -130,7 +199,7 @@ PAGE_BYTES = os.sysconf("SC_PAGE_SIZE")
 MIB = 1024 * 1024
 
 NVIDIA_SMI = [
-    "nvidia-smi", "--id=0", "--query-gpu=utilization.gpu",
+    "nvidia-smi", "--id=0", "--query-gpu=utilization.gpu,temperature.gpu",
     "--format=csv,noheader,nounits", "--loop-ms=250",
 ]
 
@@ -169,6 +238,19 @@ def log_level(rate, knee, full):
     if rate <= 0:
         return 0.0
     return clamp(math.log1p(rate / knee) / math.log1p(full / knee))
+
+
+def alert_gain(now):
+    """Brightness of an alert pulse at time now, ALERT_MIN to 1."""
+    wave = 0.5 + 0.5 * math.cos(2 * math.pi * ALERT_HZ * now)
+    return ALERT_MIN + (1.0 - ALERT_MIN) * wave
+
+
+def to_float(text):
+    try:
+        return float(text)
+    except ValueError:  # "[N/A]", "[Not Supported]"
+        return None
 
 
 # --- System readers ----------------------------------------------------------
@@ -222,11 +304,22 @@ def read_diskstats():
     return nvme, other
 
 
-# --- GPU readers: read() returns busy %, or None if unknown ------------------
+# --- GPU readers: read() is busy %, temp() is °C; None if unknown -----------
+
+def read_temp(path):
+    """A hwmon temperature input in °C, or None."""
+    try:
+        with open(path) as f:
+            return int(f.read()) / 1000.0
+    except (OSError, ValueError):
+        return None
+
 
 class AmdGpuReader:
     def __init__(self, device):
         self.path = os.path.join(device, "gpu_busy_percent")
+        temps = sorted(glob.glob(os.path.join(device, "hwmon", "hwmon*", "temp1_input")))
+        self.temp_path = temps[0] if temps else None  # temp1 is "edge"
 
     def read(self):
         try:
@@ -234,6 +327,9 @@ class AmdGpuReader:
                 return float(f.read())
         except (OSError, ValueError):
             return None
+
+    def temp(self):
+        return read_temp(self.temp_path) if self.temp_path else None
 
     def close(self):
         pass
@@ -250,7 +346,8 @@ class NvidiaReader:
     RESTART_DELAY = 5.0  # seconds before restarting nvidia-smi if it exits
 
     def __init__(self):
-        self._sample = (0.0, None)  # (monotonic time, busy %), replaced in one assignment
+        # (monotonic time, busy %, °C), replaced in one assignment
+        self._sample = (0.0, None, None)
         self._proc = None
         self._running = True
         threading.Thread(target=self._run, name="nvidia-smi", daemon=True).start()
@@ -261,19 +358,24 @@ class NvidiaReader:
                 self._proc = subprocess.Popen(
                     NVIDIA_SMI, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
                 for line in self._proc.stdout:
-                    try:
-                        self._sample = (time.monotonic(), float(line))
-                    except ValueError:  # "[N/A]" or an unexpected line
-                        pass
+                    fields = line.split(",")
+                    if len(fields) == 2:
+                        self._sample = (time.monotonic(), *map(to_float, fields))
                 self._proc.wait()
             except OSError:
                 pass
             if self._running:
                 time.sleep(self.RESTART_DELAY)
 
+    def _fresh(self):
+        stamp, busy, temp = self._sample
+        return (busy, temp) if time.monotonic() - stamp <= self.STALE_AFTER else (None, None)
+
     def read(self):
-        stamp, busy = self._sample
-        return busy if time.monotonic() - stamp <= self.STALE_AFTER else None
+        return self._fresh()[0]
+
+    def temp(self):
+        return self._fresh()[1]
 
     def close(self):
         self._running = False
@@ -287,6 +389,9 @@ class NvidiaReader:
 
 class NoGpuReader:
     def read(self):
+        return None
+
+    def temp(self):
         return None
 
     def close(self):
@@ -385,10 +490,7 @@ class Meter:
         n = len(self.segments)
         fill = self.level * n
         color = severity(self.level)
-        gain = 1.0
-        if self.alert:
-            wave = 0.5 + 0.5 * math.cos(2 * math.pi * ALERT_HZ * now)
-            gain = ALERT_MIN + (1.0 - ALERT_MIN) * wave
+        gain = alert_gain(now) if self.alert else 1.0
         # The peak marker only shows in a segment the bar doesn't reach.
         peak_segment = math.ceil(self.peak * n) - 1 if self.peak_marker else -1
         frame = []
@@ -524,6 +626,407 @@ class StdoutWriter:
         return True
 
 
+# --- Temperatures ------------------------------------------------------------
+
+METRICS = ("cpu", "gpu", "mem", "case")
+
+
+def hwmon_temps():
+    """[(chip, label, path)] for every temperature input under /sys/class/hwmon."""
+    found = []
+    for hwmon in sorted(glob.glob("/sys/class/hwmon/hwmon*")):
+        try:
+            with open(os.path.join(hwmon, "name")) as f:
+                chip = f.read().strip()
+        except OSError:
+            continue
+        for path in sorted(glob.glob(os.path.join(hwmon, "temp*_input"))):
+            base = path[:-len("_input")]
+            try:
+                with open(base + "_label") as f:
+                    label = f.read().strip()
+            except OSError:
+                label = os.path.basename(base)
+            found.append((chip, label, path))
+    return found
+
+
+def temp_level(celsius, scale):
+    cool, hot = TEMP_SCALE[scale]
+    return clamp((celsius - cool) / (hot - cool))
+
+
+class Thermals:
+    """Picks a sensor for each metric once, then reads levels (0-1) from them."""
+
+    def __init__(self, gpu, gpu_source):
+        self.gpu = gpu
+        temps = hwmon_temps()
+
+        def pick(test):
+            return [(chip, label, path) for chip, label, path in temps if test(chip, label)]
+
+        def override(metric):
+            if metric not in SENSOR_OVERRIDES:
+                return None
+            chip, label = SENSOR_OVERRIDES[metric]
+            return pick(lambda c, l: c == chip and l == label)
+
+        # metric -> (scale, [(chip, label, path)], what it is); an empty list is no sensor
+        self.sources = {}
+        cpu = override("cpu")
+        if cpu is None:
+            for want in CPU_SENSORS:
+                cpu = pick(lambda c, l: (c, l) == want)[:1]
+                if cpu:
+                    break
+        self.sources["cpu"] = ("cpu", cpu, "nothing (no CPU sensor found)")
+
+        mem = override("mem")
+        if mem is None:
+            mem = pick(lambda c, l: c in DIMM_CHIPS)
+        self.sources["mem"] = ("mem", mem, "memory use (no DIMM sensor)")
+
+        case = override("case")
+        if case is None:
+            case = pick(lambda c, l: CASE_LABEL_RE.search(l)
+                        and not NOT_CASE_CHIP_RE.fullmatch(c))[:1]
+        if case:
+            self.sources["case"] = ("case", case, "")
+        else:
+            nvme = pick(lambda c, l: c == "nvme" and l == "Composite")
+            self.sources["case"] = ("nvme", nvme, "nothing (no case sensor found)")
+        self.gpu_source = gpu_source
+
+    def describe(self, metric):
+        """Where a metric's reading comes from, in words."""
+        if metric == "gpu":
+            return self.gpu_source
+        scale, sensors, missing = self.sources[metric]
+        if not sensors:
+            return missing
+        where = ", ".join(f"{chip} {label}" for chip, label, _ in sensors)
+        return "hottest NVMe drive (no case sensor)" if scale == "nvme" else where
+
+    def read(self):
+        """{metric: (level 0-1 or None if unknown, reading as text)}"""
+        out = {}
+        for metric in METRICS:
+            if metric == "gpu":
+                celsius, scale = self.gpu.temp(), "gpu"
+            else:
+                scale, sensors, _ = self.sources[metric]
+                values = [t for t in (read_temp(path) for _, _, path in sensors) if t is not None]
+                celsius = max(values) if values else None
+            if celsius is not None:
+                out[metric] = (temp_level(celsius, scale), f"{celsius:.0f}°C")
+            elif metric == "mem":
+                used = read_ram_percent()
+                out[metric] = (used / 100.0, f"{used:.0f}% used")
+            else:
+                out[metric] = (None, "unknown")
+        return out
+
+
+# --- OpenRGB SDK client ------------------------------------------------------
+
+class OpenRGBError(Exception):
+    pass
+
+
+@dataclass
+class RgbDevice:
+    index: int     # the server's device index, used as its ID
+    name: str
+    zones: list    # [(zone name, first LED, LED count)]
+    colors: list   # [(r, g, b)] per LED, as OpenRGB had them
+
+
+class _Unpacker:
+    def __init__(self, data):
+        self.data, self.pos = data, 0
+
+    def take(self, fmt):
+        values = struct.unpack_from(fmt, self.data, self.pos)
+        self.pos += struct.calcsize(fmt)
+        return values[0] if len(values) == 1 else values
+
+    def skip(self, size):
+        self.pos += size
+
+    def string(self):
+        size = self.take("<H")  # includes the trailing NUL
+        text = self.data[self.pos:self.pos + size].split(b"\0", 1)[0]
+        self.pos += size
+        return text.decode(errors="replace")
+
+
+def parse_controller(index, data, protocol):
+    """Read the parts of an RGBController description that setting colors needs."""
+    u = _Unpacker(data)
+    u.skip(4 + 4)                 # data size, device type
+    name = u.string()
+    if protocol >= 1:
+        u.string()                # vendor
+    for _ in range(4):
+        u.string()                # description, version, serial, location
+    mode_count = u.take("<H")
+    u.skip(4)                     # active mode
+    for _ in range(mode_count):
+        u.string()                # name
+        u.skip(4 + 4 + 8)         # value, flags, speed min/max
+        if protocol >= 3:
+            u.skip(8)             # brightness min/max
+        u.skip(8 + 4)             # colors min/max, speed
+        if protocol >= 3:
+            u.skip(4)             # brightness
+        u.skip(4 + 4)             # direction, color mode
+        u.skip(4 * u.take("<H"))  # mode colors
+    zones, first = [], 0
+    for _ in range(u.take("<H")):
+        zone_name = u.string()
+        u.skip(4 + 4 + 4)         # type, LEDs min/max
+        count = u.take("<I")
+        u.skip(u.take("<H"))      # matrix map
+        if protocol >= 4:
+            for _ in range(u.take("<H")):
+                u.string()        # segment name
+                u.skip(4 + 4 + 4) # type, start, count
+        zones.append((zone_name, first, count))
+        first += count
+    for _ in range(u.take("<H")):
+        u.string()                # LED name
+        u.skip(4)                 # LED value
+    colors = []
+    for _ in range(u.take("<H")):
+        value = u.take("<I")
+        colors.append((value & 0xFF, value >> 8 & 0xFF, value >> 16 & 0xFF))
+    return RgbDevice(index, name, zones, colors)
+
+
+class OpenRGB:
+    """Just enough of OpenRGB's SDK protocol to list devices and set their colors.
+
+    Speaks protocol 4 (OpenRGB 0.9 and later accept it): devices are addressed by
+    index, and nothing is acknowledged, so setting colors is a single write.
+    """
+
+    PROTOCOL = 4
+    HEADER = struct.Struct("<4sIII")  # magic, device, packet ID, payload size
+    MAGIC = b"ORGB"
+    REQUEST_CONTROLLER_COUNT = 0
+    REQUEST_CONTROLLER_DATA = 1
+    REQUEST_PROTOCOL_VERSION = 40
+    SET_CLIENT_NAME = 50
+    DEVICE_LIST_UPDATED = 100
+    UPDATE_LEDS = 1050
+    SET_CUSTOM_MODE = 1100
+
+    def __init__(self, host=OPENRGB_HOST, port=OPENRGB_PORT, name="Desktop-Aura"):
+        self.devices_changed = False
+        self.sock = socket.create_connection((host, port), timeout=2.0)
+        try:
+            self._send(self.REQUEST_PROTOCOL_VERSION, struct.pack("<I", self.PROTOCOL))
+            server = struct.unpack("<I", self._reply(self.REQUEST_PROTOCOL_VERSION)[:4])[0]
+            self.protocol = min(self.PROTOCOL, server)
+            self._send(self.SET_CLIENT_NAME, name.encode() + b"\0")
+        except BaseException:
+            self.sock.close()
+            raise
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.sock.close()
+
+    def devices(self):
+        self._send(self.REQUEST_CONTROLLER_COUNT)
+        count = struct.unpack("<I", self._reply(self.REQUEST_CONTROLLER_COUNT)[:4])[0]
+        found = []
+        for index in range(count):
+            version = struct.pack("<I", self.protocol) if self.protocol >= 1 else b""
+            self._send(self.REQUEST_CONTROLLER_DATA, version, device=index)
+            data = self._reply(self.REQUEST_CONTROLLER_DATA, device=index)
+            found.append(parse_controller(index, data, self.protocol))
+        return found
+
+    def set_custom_mode(self, index):
+        """Switch a device to its Direct (per-LED) mode."""
+        self._send(self.SET_CUSTOM_MODE, device=index)
+
+    def update_leds(self, index, colors):
+        packed = [r | g << 8 | b << 16 for r, g, b in colors]
+        body = struct.pack(f"<H{len(packed)}I", len(packed), *packed)
+        self._send(self.UPDATE_LEDS, struct.pack("<I", 4 + len(body)) + body, device=index)
+
+    def poll(self):
+        """Take in anything the server sent unasked. Raises if it hung up."""
+        while select.select([self.sock], [], [], 0)[0]:
+            self._note(*self._recv())
+
+    def _send(self, packet, payload=b"", device=0):
+        self.sock.sendall(self.HEADER.pack(self.MAGIC, device, packet, len(payload)) + payload)
+
+    def _recv(self):
+        magic, device, packet, size = self.HEADER.unpack(self._read(self.HEADER.size))
+        if magic != self.MAGIC:
+            raise OpenRGBError("unexpected data from the server")
+        return device, packet, self._read(size)
+
+    def _read(self, size):
+        data = b""
+        while len(data) < size:
+            chunk = self.sock.recv(size - len(data))
+            if not chunk:
+                raise OpenRGBError("the server closed the connection")
+            data += chunk
+        return data
+
+    def _reply(self, packet, device=0):
+        while True:
+            got_device, got_packet, payload = self._recv()
+            if (got_device, got_packet) == (device, packet):
+                return payload
+            self._note(got_device, got_packet, payload)
+
+    def _note(self, _device, packet, _payload):
+        if packet == self.DEVICE_LIST_UPDATED:  # rescan: indexes may have moved
+            self.devices_changed = True
+
+
+# --- Case lighting -----------------------------------------------------------
+
+def plan_lights(devices, layout=RGB_LAYOUT):
+    """Work out which metric each LED shows.
+
+    Returns ({device index: [(LED index, metric)]}, [layout lines that matched nothing]).
+    """
+    plans, unmatched = {}, []
+    for entry in layout:
+        device_name, zone_name, show = entry[:3]
+        period = entry[3] if len(entry) > 3 else None
+        metrics = (show,) if isinstance(show, str) else tuple(show)
+        matched = False
+        for device in devices:
+            if device.name.casefold() != device_name.casefold():
+                continue
+            for name, first, count in device.zones:
+                if zone_name != "*" and name.casefold() != zone_name.casefold():
+                    continue
+                matched = True
+                span = period or count
+                plans.setdefault(device.index, []).extend(
+                    (first + i, metrics[min(len(metrics) - 1, (i % span) * len(metrics) // span)])
+                    for i in range(count))
+        if not matched:
+            unmatched.append(f"{device_name} / {zone_name}")
+    return plans, unmatched
+
+
+def shade(level, alert, now):
+    """The (r, g, b) a light shows for a level, with the alert pulse if hot."""
+    gain = RGB_BRIGHTNESS * (alert_gain(now) if alert else 1.0)
+    return tuple(round(clamp(c * gain, 0, 255)) for c in severity(level))
+
+
+class RgbOutput:
+    """Colors OpenRGB devices by temperature.
+
+    Runs in its own thread, so a missing or slow OpenRGB never holds up the
+    keyboard. Reconnects on its own, and starts over when OpenRGB rescans.
+    """
+
+    UNMATCHED_GRACE = 10.0  # seconds the device list must hold before a miss is reported
+
+    def __init__(self, thermals):
+        self.thermals = thermals
+        self._stop = threading.Event()
+        self._said = None
+        self._warned = set()
+        self._thread = threading.Thread(target=self._run, name="openrgb", daemon=True)
+
+    def start(self):
+        self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+        self._thread.join(timeout=2.0)
+
+    def _say(self, message):
+        if message != self._said:
+            print(message, file=sys.stderr, flush=True)
+            self._said = message
+
+    def _run(self):
+        while not self._stop.is_set():
+            try:
+                with OpenRGB() as client:
+                    if self._drive(client):
+                        continue  # device list changed: reconnect right away
+            except Exception as e:  # any failure here must leave the keyboard running
+                self._say(f"OpenRGB: no connection to {OPENRGB_HOST}:{OPENRGB_PORT} ({e}). "
+                          f"Is it running with its SDK server on? Retrying every {RGB_RETRY:g} s.")
+            self._stop.wait(RGB_RETRY)
+
+    def _drive(self, client):
+        """Light the devices until stopped. Returns True if they need re-planning."""
+        devices = {d.index: d for d in client.devices()}
+        plans, unmatched = plan_lights(devices.values())
+        if devices:
+            lit = ", ".join(sorted({devices[i].name for i in plans})) or "none of RGB_LAYOUT's lights"
+            self._say(f"OpenRGB: connected; lighting {lit}.")
+        else:
+            self._say("OpenRGB: connected; no devices yet (still detecting?).")
+        for index in plans:
+            client.set_custom_mode(index)
+
+        levels = dict.fromkeys(METRICS, 0.0)
+        readings, sent = {}, {}
+        start = last = time.monotonic()
+        next_read = start + INTRO_SECONDS
+        while not self._stop.is_set():
+            client.poll()
+            if client.devices_changed:
+                return True
+            now = time.monotonic()
+            # OpenRGB lists devices as it detects them, so only report a layout
+            # line that matches nothing once the list has stopped changing.
+            if devices and now - start >= self.UNMATCHED_GRACE:
+                for line in set(unmatched) - self._warned:
+                    print(f"OpenRGB: RGB_LAYOUT names {line}, which OpenRGB doesn't have "
+                          "(--rgb-list shows what it does).", file=sys.stderr, flush=True)
+                    self._warned.add(line)
+            dt, last = now - last, now
+            intro = now - start
+            if intro >= INTRO_SECONDS and now >= next_read:
+                readings = self.thermals.read()
+                next_read = now + 1.0 / TEMP_HZ
+
+            shades = {}
+            for metric in METRICS:
+                target = readings.get(metric, (0.0, ""))[0]
+                if intro < INTRO_SECONDS:  # start-up sweep, like the keyboard's
+                    levels[metric] = math.sin(math.pi * intro / INTRO_SECONDS)
+                    shades[metric] = shade(levels[metric], False, now)
+                elif target is None:
+                    shades[metric] = UNKNOWN_COLOR
+                else:
+                    levels[metric] = target + (levels[metric] - target) * math.exp(-dt / TEMP_MOTION)
+                    shades[metric] = shade(levels[metric], target >= 1.0, now)
+
+            for index, assignments in plans.items():
+                colors = list(devices[index].colors)  # LEDs not in the layout keep theirs
+                for led, metric in assignments:
+                    colors[led] = shades[metric]
+                previous, when = sent.get(index, (None, 0.0))
+                if colors != previous or now - when >= RGB_RESEND:
+                    client.update_leds(index, colors)
+                    sent[index] = (colors, now)
+            self._stop.wait(1.0 / RGB_HZ)
+        return False
+
+
 # --- Modes -------------------------------------------------------------------
 
 def run(writer, gpu):
@@ -590,43 +1093,98 @@ def run_key_test(writer):
         time.sleep(KEY_TEST_STEP)
 
 
+def run_temps(thermals):
+    deadline = time.monotonic() + 2.0  # give nvidia-smi a moment for its first line
+    while thermals.gpu.temp() is None and time.monotonic() < deadline:
+        time.sleep(0.1)
+    for metric, (level, reading) in thermals.read().items():
+        shown = "-" if level is None else f"{level:4.0%}"
+        print(f"  {metric:<5} {reading:>9}  level {shown:>4}   {thermals.describe(metric)}")
+
+
+def run_rgb_list():
+    with OpenRGB() as client:
+        devices = client.devices()
+    plans, unmatched = plan_lights(devices)
+    for device in devices:
+        print(f"{device.name}  (device {device.index})")
+        shows = dict(plans.get(device.index, []))
+        for name, first, count in device.zones:
+            metrics = [shows[led] for led in range(first, first + count) if led in shows]
+            # collapse runs: cpu cpu gpu gpu -> cpu gpu
+            runs = [m for i, m in enumerate(metrics) if i == 0 or m != metrics[i - 1]]
+            what = " ".join(runs) if runs else "-"
+            if len(metrics) < count and runs:
+                what += f" (LEDs {first}-{first + count - 1}, partly)"
+            print(f"    {name:<20} {count:>4} LEDs   {what}")
+    for line in unmatched:
+        print(f"Not found: {line} (in RGB_LAYOUT)")
+
+
 def exit_on_signal(signum, _frame):
     raise SystemExit(128 + signum)
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Live system meters on a Corsair keyboard via ckb-next's Pipe animation.")
+        description="Live system meters on a Corsair keyboard via ckb-next's Pipe "
+                    "animation, and temperature colors on OpenRGB devices.")
     parser.add_argument("--pipe", default=PIPE_PATH,
                         help=f"Pipe animation FIFO (default: {PIPE_PATH})")
+    parser.add_argument("--no-rgb", action="store_true",
+                        help="leave OpenRGB alone: keyboard only")
     parser.add_argument("--test", action="store_true",
                         help="light each key in turn and print its name, then exit")
+    parser.add_argument("--temps", action="store_true",
+                        help="print the temperatures and where they come from, then exit")
+    parser.add_argument("--rgb-list", action="store_true",
+                        help="print OpenRGB's devices and zones and what each shows, then exit")
     parser.add_argument("--dry-run", action="store_true",
-                        help="print frames to stdout instead of sending them")
+                        help="print keyboard frames to stdout instead of sending them")
     parser.add_argument("--once", action="store_true",
-                        help="send a single frame of current values, then exit")
+                        help="send a single keyboard frame of current values, then exit")
     args = parser.parse_args()
 
     signal.signal(signal.SIGTERM, exit_on_signal)
     signal.signal(signal.SIGHUP, exit_on_signal)
 
+    if args.rgb_list:
+        try:
+            run_rgb_list()
+        except (OSError, OpenRGBError) as e:
+            sys.exit(f"Can't reach OpenRGB at {OPENRGB_HOST}:{OPENRGB_PORT} ({e}). "
+                     "Is it running with its SDK server on?")
+        return
+
     writer = StdoutWriter() if args.dry_run else PipeWriter(args.pipe)
-    gpu = NoGpuReader()
+    gpu, rgb = NoGpuReader(), None
     try:
         if args.test:
             run_key_test(writer)
             return
         gpu, gpu_source = open_gpu_reader()
+        if args.temps:
+            run_temps(Thermals(gpu, gpu_source))
+            return
         if args.once:
             run_once(writer, gpu)
             return
         print(f"ckb-monitor: GPU source: {gpu_source}. Ctrl+C to stop.", file=sys.stderr)
+        if not args.no_rgb and not args.dry_run:
+            thermals = Thermals(gpu, gpu_source)
+            print("ckb-monitor: temperatures: " + "; ".join(
+                f"{metric}: {thermals.describe(metric)}" for metric in METRICS) + ".",
+                file=sys.stderr)
+            rgb = RgbOutput(thermals)
+            rgb.start()
         run(writer, gpu)
     except KeyboardInterrupt:
         pass
     finally:
+        if rgb:
+            rgb.stop()
         gpu.close()
-        if not args.once and not args.dry_run:
+        if not args.once and not args.dry_run and not args.temps:
             cleared = writer.clear()
             print("Stopped" + ("; Pipe keys cleared." if cleared else "."), file=sys.stderr)
 

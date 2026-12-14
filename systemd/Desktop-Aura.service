@@ -1,5 +1,5 @@
 [Unit]
-Description=Desktop-Aura keyboard meters (ckb-monitor)
+Description=Desktop-Aura lights: keyboard meters and case lighting (ckb-monitor)
 # Needs ckb-next's Pipe animation, which only exists once you are logged in and
 # ckb-next is running. ckb-monitor waits for it, so no ordering is needed here.
 
