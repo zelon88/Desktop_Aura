@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Desktop-Aura setup: installs ckb-next (built from source), OpenRGB, elecdex
-# and ckb-monitor (keyboard meters and temperature-colored case lighting), adds
-# the Desktop-Aura layers to your ckb-next profile, and makes everything start
-# at boot or login.
+# and ckb-monitor (keyboard meters and temperature-colored case lighting), sets
+# up the Desktop-Aura profiles in ckb-next and OpenRGB, and makes everything
+# start at boot or login.
 # Safe to rerun: finished steps are skipped, and sudo is only used when a
 # system-wide change is actually needed. See README.md.
 set -euo pipefail
@@ -27,13 +27,19 @@ OPENRGB_DEBS=(
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG="$HOME/.config"
+# ckb-next and OpenRGB keep their files under $XDG_CONFIG_HOME when it is set.
+APP_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}"
 MONITOR="$CONFIG/ckb-monitor.py"
 SERVICE="Desktop-Aura.service"
-CKB_CONF="$CONFIG/ckb-next/ckb-next.conf"
+CKB_CONF="$APP_CONFIG/ckb-next/ckb-next.conf"
 CKB_AUTOSTART="$CONFIG/autostart/ckb-next.autostart.desktop"
-OPENRGB_CONFIG="$CONFIG/OpenRGB"
+OPENRGB_CONFIG="$APP_CONFIG/OpenRGB"
 OPENRGB_FILES=(OpenRGB.json Configuration.json)  # settings, device and zone layout
+OPENRGB_PROFILE="Desktop-Aura"
+OPENRGB_PROFILE_COLOR="181818"  # dim gray, ckb-monitor's "no reading" color
 OPENRGB_AUTOSTART="$CONFIG/autostart/desktop-aura-openrgb.desktop"
+ELECDEX_LAUNCHER="$CONFIG/elecdex-monitors.py"
+ELECDEX_AUTOSTART="$CONFIG/autostart/elecdex.desktop"
 DAEMON_DROPIN="/etc/systemd/system/ckb-next-daemon.service.d/desktop-aura.conf"
 
 # ckb-next's build dependencies on Ubuntu 24.04, plus what this script uses
@@ -50,8 +56,9 @@ Usage: ./setup.sh [option]
 
   (no option)      install or update everything
   --user           only the per-user parts, no sudo: ckb-monitor, the
-                   $SERVICE user service, the profile layers, the OpenRGB
-                   settings and the login autostart entries
+                   $SERVICE user service, the ckb-next and OpenRGB profiles
+                   and settings, the elecdex launcher and the login autostart
+                   entries
   --profile        also replace your ckb-next profile and OpenRGB settings with
                    the ones in this repo (yours are backed up first; ckb-next
                    is closed and restarted, OpenRGB must be quit beforehand)
@@ -230,24 +237,30 @@ install_profile() {
     note "installed $CKB_CONF"
 }
 
-install_layers() {
-    step "ckb-next layers: faint white under everything, mic on the media keys"
+# The profile in use becomes Desktop-Aura > Main, the first and current
+# profile and mode; the first time, it is also cleaned up (ckb-next/aura-profile.py
+# says how). Later runs only check that, so your changes in ckb-next stay.
+install_ckb_profile() {
+    step "ckb-next profile: Desktop-Aura > Main"
     if [[ ! -f "$CKB_CONF" ]]; then
         note "no ckb-next profile yet: skipped"
         return
     fi
-    if python3 -I "$REPO/ckb-next/aura-layers.py" --check "$CKB_CONF" >/dev/null; then
-        note "already in your profile"
+    if python3 -I "$REPO/ckb-next/aura-profile.py" --check "$CKB_CONF" >/dev/null; then
+        note "already set up"
         return
     fi
     close_ckb_next
     backup "$CKB_CONF"
-    python3 -I "$REPO/ckb-next/aura-layers.py" "$CKB_CONF" | sed 's/^/    /'
+    python3 -I "$REPO/ckb-next/aura-profile.py" "$CKB_CONF" | sed 's/^/    /'
 }
 
+# OpenRGB keeps its settings in memory and writes them all back when one
+# changes, so its settings and profiles are only changed while it is closed.
 install_openrgb_config() {
-    step "OpenRGB settings and zone layout"
-    local file
+    step "OpenRGB settings, zone layout and the $OPENRGB_PROFILE profile"
+    local file running=0
+    pgrep -x openrgb >/dev/null && running=1
     for file in "${OPENRGB_FILES[@]}"; do
         if [[ -f "$OPENRGB_CONFIG/$file" ]] && ((!REPLACE_PROFILE)); then
             note "keeping your $file"
@@ -257,6 +270,33 @@ install_openrgb_config() {
         install -D -m 644 "$REPO/openrgb/$file" "$OPENRGB_CONFIG/$file"
         note "installed $OPENRGB_CONFIG/$file"
     done
+
+    # The profile: every light in Direct mode, dim gray until ckb-monitor
+    # colors it. OpenRGB saves it itself, so it matches this machine's devices.
+    local profile="$OPENRGB_CONFIG/profiles/$OPENRGB_PROFILE.json"
+    if [[ -f "$profile" ]]; then
+        note "keeping your $OPENRGB_PROFILE profile"
+    elif ((running)); then
+        note "OpenRGB is running, so the $OPENRGB_PROFILE profile wasn't made: quit it"
+        note "(tray icon > Quit) and run setup.sh again"
+    elif ! command -v openrgb >/dev/null; then
+        note "OpenRGB isn't installed: no $OPENRGB_PROFILE profile"
+    elif openrgb --noautoconnect --mode direct --color "$OPENRGB_PROFILE_COLOR" \
+            --save-profile "$OPENRGB_PROFILE" >/dev/null 2>&1 && [[ -f "$profile" ]]; then
+        note "made the $OPENRGB_PROFILE profile: every light in Direct mode, dim gray"
+    else
+        note "OpenRGB couldn't make the $OPENRGB_PROFILE profile; its log is in $OPENRGB_CONFIG/logs"
+    fi
+
+    # Load it when OpenRGB opens and after sleep (openrgb/aura-openrgb.py).
+    if python3 -I "$REPO/openrgb/aura-openrgb.py" --check "$OPENRGB_CONFIG/OpenRGB.json"; then
+        note "OpenRGB loads the $OPENRGB_PROFILE profile when it opens and after sleep"
+    elif ((running)); then
+        note "OpenRGB is running, so it wasn't set to load the $OPENRGB_PROFILE profile: quit it"
+        note "(tray icon > Quit) and run setup.sh again"
+    else
+        python3 -I "$REPO/openrgb/aura-openrgb.py" "$OPENRGB_CONFIG/OpenRGB.json" | sed 's/^/    /'
+    fi
 }
 
 install_monitor() {
@@ -281,7 +321,7 @@ install_monitor() {
 }
 
 install_autostart() {
-    step "Login autostart: ckb-next and OpenRGB (once the tray is up), elecdex"
+    step "Login autostart: ckb-next and OpenRGB (once the tray is up), elecdex on every monitor"
     mkdir -p "$CONFIG/autostart"
     # ckb-next owns its autostart file and replaces it whenever its start differs
     # from the copy built into ckb-next, so the tray line is only ever appended.
@@ -312,8 +352,15 @@ install_autostart() {
         install -m 644 "$REPO/autostart/desktop-aura-openrgb.desktop" "$OPENRGB_AUTOSTART"
         note "OpenRGB: starts in the tray at login, with its SDK server on"
     fi
-    install -m 644 "$REPO/autostart/elecdex.desktop" "$CONFIG/autostart/elecdex.desktop"
-    note "elecdex: starts at login"
+    # elecdex-monitors.py opens elecdex on each monitor with a profile of its
+    # own. The autostart entry needs its full path, so @HOME@ is filled in here.
+    install -m 755 "$REPO/elecdex/elecdex-monitors.py" "$ELECDEX_LAUNCHER"
+    local entry
+    entry="$(<"$REPO/autostart/elecdex.desktop")"
+    printf '%s\n' "${entry//@HOME@/"$HOME"}" > "$ELECDEX_AUTOSTART"
+    chmod 644 "$ELECDEX_AUTOSTART"
+    note "elecdex: opens on every monitor at login, each with its own profile"
+    note "(which monitor gets which: SCREENS in $ELECDEX_LAUNCHER)"
 }
 
 start_ckb_next() {
@@ -337,6 +384,15 @@ start_openrgb() {
     if [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && command -v openrgb >/dev/null; then
         setsid -f openrgb --startminimized --server >/dev/null 2>&1 </dev/null
         note "started OpenRGB in the tray with its SDK server on"
+    fi
+}
+
+# Opens elecdex on each monitor that doesn't have it yet. A window that is
+# already open is left alone.
+start_elecdex() {
+    if [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" && -x /opt/elecdex/elecdex ]]; then
+        "$ELECDEX_LAUNCHER" | sed 's/^/    /' ||
+            note "couldn't open elecdex on every monitor: run $ELECDEX_LAUNCHER to see why"
     fi
 }
 
@@ -384,16 +440,17 @@ main() {
         install_openrgb
     fi
     install_profile
-    install_layers
+    install_ckb_profile
     install_openrgb_config
     install_autostart
     start_ckb_next
     start_openrgb
+    start_elecdex
     install_monitor
 
     step "Done"
     note "At boot:  ckb-next-daemon"
-    note "At login: ckb-next and OpenRGB (tray), elecdex,"
+    note "At login: ckb-next and OpenRGB (tray), elecdex on every monitor,"
     note "          $SERVICE (keyboard meters and case lighting)"
     note "None of them restart on their own: kill one and it stays dead."
 }

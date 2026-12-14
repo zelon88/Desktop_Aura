@@ -5,31 +5,34 @@ drawn by ckb-next's Pipe animation, and temperature colors on the case lighting
 that OpenRGB drives.
 
 Keyboard meters
-  Each meter is a bar: more keys light as the value rises, and the whole bar
-  shifts green > yellow > orange > red with it. The leading key fades in between
-  steps and every meter glides (quick to rise, slower to fall), so nothing jumps.
+  Each meter is a bar of whole keys: every key up to the value is fully lit,
+  the rest are off, and the whole bar shifts green > yellow > orange > red with
+  the value. A key comes on once the value passes the middle of its share of
+  the scale and goes out a little below it, so a value sitting on the edge
+  doesn't flicker. Values glide (quick to rise, slower to fall).
 
-  F1 ... F12            CPU usage          peak marker shows the recent high
+  F1 ... F12            CPU usage          one key per 1/12 of all cores
   ~ and Backspace       CPU bookends       always on in the CPU bar's color;
                                            Backspace blinks while the CPU is pegged
   1 ... 0               memory used        pulses at 90%+ or while swapping
   PrtScn ScrLk Pause    memory I/O         page allocation rate, log scale
   Ins Home PgUp         NVMe I/O           all NVMe drives, read + write, log scale
   Del End PgDn          other disk I/O     SATA, USB, SD and virtio disks, log scale
-  numpad                GPU usage          fills from the bottom row up, peak marker
+  numpad                GPU usage          fills from the bottom row up
   Esc                   heartbeat          beats faster and redder with CPU load,
                                            and freezes if the script dies
 
-  A log-scale meter shows small activity as a dim first key and fills at the
-  *_FULL rate below. A peak marker is a dimmer key that holds the recent high
-  for a second, then falls back to the bar.
+  A log-scale meter fills at the *_FULL rate below, so small activity already
+  lights its first key.
   On start every meter sweeps up and back down once, a quick check that all the
   keys light. --test lights each key in turn and prints its name.
 
 Case lighting (OpenRGB)
   Each light takes the green > red color of a temperature: CPU, GPU, memory or
   case. A light at or past the red end of its scale pulses. RGB_LAYOUT below
-  says which light shows what; a strip can be split into bands, one per metric.
+  says which light shows what. A strip can be split into bands, one per metric,
+  or show all four as one gradient, sorted from the hottest at one end to the
+  coolest at the other (the front panel strip, hottest at the bottom).
   Memory and case need a sensor the kernel can read. With no DIMM sensor the
   memory light shows memory use instead; with no case sensor on the board the
   case light follows the hottest NVMe drive. --temps shows what was picked.
@@ -127,10 +130,9 @@ RAM_MOTION = (0.3, 0.6)
 IO_MOTION = (0.05, 0.7)
 GPU_MOTION = (0.15, 0.5)
 
-PEAK_HOLD = 1.0     # seconds a peak marker stays put
-PEAK_FALL = 0.5     # then it falls this share of full scale per second
-PEAK_ALPHA = 0.55   # peak marker brightness
-FADE_GAMMA = 2.0    # leading-key fade curve: LEDs look brighter than their value
+# A key comes on this share of a key past the middle of its step, and goes out
+# the same share below it.
+STEP_HYSTERESIS = 0.15
 ALERT_HZ = 1.5      # alert pulse rate
 BLINK_HZ = 2.0      # pegged-CPU blink rate
 ALERT_MIN = 0.25    # alert pulse dimmest point
@@ -149,13 +151,18 @@ RGB_BRIGHTNESS = 1.0  # 0-1, scales every color sent to OpenRGB
 TEMP_HZ = 1           # temperature reads per second
 TEMP_MOTION = 2.0     # seconds; how quickly a light follows its temperature
 UNKNOWN_COLOR = (24, 24, 24)  # a light whose metric can't be read
+OFF = (0, 0, 0)
 
 # Which light shows what. Device and zone names are OpenRGB's (--rgb-list prints
 # them); zone "*" means every zone of the device. One metric colors the whole
-# zone. Several split it into equal bands, first metric at the first LED; a
-# fourth item repeats the bands every that many LEDs. Later lines win where two
-# cover the same LED. Metrics: cpu, gpu, mem, case.
+# zone. Several split it into equal bands, first metric at the first LED.
+# HOT_FIRST or HOT_LAST blends all four into one gradient, sorted by how hot
+# each is: the hottest at the zone's first LED (HOT_FIRST) or its last LED
+# (HOT_LAST), the coolest at the other end. A fourth item repeats the bands or
+# the gradient every that many LEDs. Later lines win where two cover the same
+# LED. Metrics: cpu, gpu, mem, case.
 BANDS = ("cpu", "gpu", "mem", "case")
+HOT_FIRST, HOT_LAST = "hot-first", "hot-last"
 RGB_LAYOUT = [
     ("AMD Wraith Prism", "*", "cpu"),
     ("X570 AORUS ULTRA", "LED_CPU", "cpu"),
@@ -163,9 +170,12 @@ RGB_LAYOUT = [
     ("X570 AORUS ULTRA", "I/O Cover", "mem"),
     ("X570 AORUS ULTRA", "LED_C1/LED_C2", "case"),
     ("X570 AORUS ULTRA", "D_LED1", BANDS),
-    # OpenRGB has this header sized to 90 LEDs (three 30-LED segments); repeating
-    # every 30 shows all four bands on a 30-LED strip, wherever it starts.
-    ("X570 AORUS ULTRA", "D_LED2", BANDS, 30),
+    # The front panel strip: a gradient, hottest at the bottom. That takes
+    # HOT_FIRST if the strip's first LED is at the bottom, HOT_LAST if it is at
+    # the top; at start-up the strip fills from its hot end, which shows which
+    # one it is. OpenRGB has this header sized to 90 LEDs (three 30-LED
+    # segments), so the gradient repeats every 30 to fit a 30-LED strip.
+    ("X570 AORUS ULTRA", "D_LED2", HOT_FIRST, 30),
 ]
 
 # Temperature (°C) at the green and the red end of each metric's scale.
@@ -454,58 +464,52 @@ class Sampler:
 # --- Display -----------------------------------------------------------------
 
 class Meter:
-    def __init__(self, name, segments, motion, peak_marker=False, caps=(None, None),
-                 blink_at=None):
+    def __init__(self, name, segments, motion, caps=(None, None), blink_at=None):
         """caps: (start key, end key), lit in the bar's color at every level.
         blink_at: level (0-1) at and above which the end cap blinks."""
         self.name = name
         self.segments = segments
         self.rise, self.fall = motion
-        self.peak_marker = peak_marker
         self.start_cap, self.end_cap = caps
         self.blink_at = blink_at
         self.level = 0.0  # what is displayed, 0-1
-        self.peak = 0.0
-        self.peak_until = 0.0
+        self.lit = 0      # segments lit, counted from the first
         self.alert = False
 
     def keys(self):
         bar = [key for segment in self.segments for key in segment]
         return [k for k in (self.start_cap, *bar, self.end_cap) if k]
 
-    def update(self, target, dt, now):
+    def update(self, target, dt):
         """Glide the displayed level toward target."""
         tau = self.rise if target > self.level else self.fall
         self.level = target + (self.level - target) * math.exp(-dt / tau)
-        if self.level >= self.peak:
-            self.peak, self.peak_until = self.level, now + PEAK_HOLD
-        elif now >= self.peak_until:
-            self.peak = max(self.level, self.peak - PEAK_FALL * dt)
+        self._step()
 
     def jump(self, level):
-        self.level = self.peak = level
-        self.peak_until = 0.0
+        self.level = level
+        self._step()
+
+    def _step(self):
+        """Count the lit segments, with STEP_HYSTERESIS around each step's middle."""
+        fill = self.level * len(self.segments)
+        while self.lit < len(self.segments) and fill >= self.lit + 0.5 + STEP_HYSTERESIS:
+            self.lit += 1
+        while self.lit > 0 and fill < self.lit - 0.5 - STEP_HYSTERESIS:
+            self.lit -= 1
 
     def render(self, now):
-        n = len(self.segments)
-        fill = self.level * n
         color = severity(self.level)
         gain = alert_gain(now) if self.alert else 1.0
-        # The peak marker only shows in a segment the bar doesn't reach.
-        peak_segment = math.ceil(self.peak * n) - 1 if self.peak_marker else -1
-        frame = []
-        for i, segment in enumerate(self.segments):
-            alpha, seg_color = clamp(fill - i) ** FADE_GAMMA, color
-            if i == peak_segment and i >= math.ceil(fill):
-                alpha, seg_color = PEAK_ALPHA, severity(self.peak)
-            value = rgba(seg_color, alpha * gain)
-            frame += [(key, value) for key in segment]
+        on = rgba(color, gain)
+        frame = [(key, on if i < self.lit else TRANSPARENT)
+                 for i, segment in enumerate(self.segments) for key in segment]
         if self.start_cap:
-            frame.append((self.start_cap, rgba(color, gain)))
+            frame.append((self.start_cap, on))
         if self.end_cap:
             blinking = self.blink_at is not None and self.level >= self.blink_at
             lit = not blinking or (now * BLINK_HZ) % 1.0 < 0.5
-            frame.append((self.end_cap, rgba(color, gain) if lit else TRANSPARENT))
+            frame.append((self.end_cap, on if lit else TRANSPARENT))
         return frame
 
 
@@ -528,13 +532,12 @@ class Heartbeat:
 
 def make_meters():
     return [
-        Meter("cpu", CPU_SEGMENTS, CPU_MOTION, peak_marker=True, caps=CPU_CAPS,
-              blink_at=CPU_BLINK_PCT / 100.0),
+        Meter("cpu", CPU_SEGMENTS, CPU_MOTION, caps=CPU_CAPS, blink_at=CPU_BLINK_PCT / 100.0),
         Meter("memory", RAM_SEGMENTS, RAM_MOTION),
         Meter("memory io", MEM_IO_SEGMENTS, IO_MOTION),
         Meter("nvme io", NVME_SEGMENTS, IO_MOTION),
         Meter("disk io", DISK_SEGMENTS, IO_MOTION),
-        Meter("gpu", GPU_SEGMENTS, GPU_MOTION, peak_marker=True),
+        Meter("gpu", GPU_SEGMENTS, GPU_MOTION),
     ]
 
 
@@ -897,16 +900,37 @@ class OpenRGB:
 
 # --- Case lighting -----------------------------------------------------------
 
-def plan_lights(devices, layout=RGB_LAYOUT):
-    """Work out which metric each LED shows.
+def led_shows(show, i, span):
+    """What LED i of a zone shows, for a RGB_LAYOUT item that repeats every span LEDs.
 
-    Returns ({device index: [(LED index, metric)]}, [layout lines that matched nothing]).
+    A metric name, or for a gradient (HOT_FIRST or HOT_LAST, position), where
+    position runs from 0 at the gradient's hot end to 1 at its cool end.
+    """
+    i %= span
+    if show in (HOT_FIRST, HOT_LAST):
+        position = i / (span - 1) if span > 1 else 0.0
+        return (show, position if show == HOT_FIRST else 1.0 - position)
+    metrics = (show,) if isinstance(show, str) else tuple(show)
+    return metrics[min(len(metrics) - 1, i * len(metrics) // span)]
+
+
+def describe_shows(shows):
+    """An LED's led_shows() value in words, for --rgb-list."""
+    if isinstance(shows, str):
+        return shows
+    return "gradient, hottest at the " + ("first" if shows[0] == HOT_FIRST else "last") + " LED"
+
+
+def plan_lights(devices, layout=RGB_LAYOUT):
+    """Work out what each LED shows.
+
+    Returns ({device index: [(LED index, led_shows() value)]},
+             [layout lines that matched nothing]).
     """
     plans, unmatched = {}, []
     for entry in layout:
         device_name, zone_name, show = entry[:3]
         period = entry[3] if len(entry) > 3 else None
-        metrics = (show,) if isinstance(show, str) else tuple(show)
         matched = False
         for device in devices:
             if device.name.casefold() != device_name.casefold():
@@ -917,8 +941,7 @@ def plan_lights(devices, layout=RGB_LAYOUT):
                 matched = True
                 span = period or count
                 plans.setdefault(device.index, []).extend(
-                    (first + i, metrics[min(len(metrics) - 1, (i % span) * len(metrics) // span)])
-                    for i in range(count))
+                    (first + i, led_shows(show, i, span)) for i in range(count))
         if not matched:
             unmatched.append(f"{device_name} / {zone_name}")
     return plans, unmatched
@@ -928,6 +951,22 @@ def shade(level, alert, now):
     """The (r, g, b) a light shows for a level, with the alert pulse if hot."""
     gain = RGB_BRIGHTNESS * (alert_gain(now) if alert else 1.0)
     return tuple(round(clamp(c * gain, 0, 255)) for c in severity(level))
+
+
+def gradient_shade(stops, position, now):
+    """The (r, g, b) at a position along a temperature gradient, 0 = hot end, 1 = cool end.
+
+    stops is [(level, alert)] for each metric that can be read, hottest first;
+    they sit evenly from end to end, and the level is blended between them.
+    Each stretch pulses with the metric nearest it.
+    """
+    if not stops:
+        return UNKNOWN_COLOR
+    x = position * (len(stops) - 1)
+    j = min(int(x), len(stops) - 1)
+    k = min(j + 1, len(stops) - 1)
+    level = stops[j][0] + (stops[k][0] - stops[j][0]) * (x - j)
+    return shade(level, stops[round(x)][1], now)
 
 
 class RgbOutput:
@@ -1003,22 +1042,33 @@ class RgbOutput:
                 readings = self.thermals.read()
                 next_read = now + 1.0 / TEMP_HZ
 
-            shades = {}
+            # Start-up sweep, like the keyboard's: every light rises to red and
+            # back, and a gradient fills from its hot end, which shows which end
+            # of the strip that is.
+            sweep = math.sin(math.pi * intro / INTRO_SECONDS) if intro < INTRO_SECONDS else None
+            shades, stops = {}, []  # stops: (level, alert) per readable metric, for gradients
             for metric in METRICS:
                 target = readings.get(metric, (0.0, ""))[0]
-                if intro < INTRO_SECONDS:  # start-up sweep, like the keyboard's
-                    levels[metric] = math.sin(math.pi * intro / INTRO_SECONDS)
-                    shades[metric] = shade(levels[metric], False, now)
+                if sweep is not None:
+                    levels[metric] = sweep
+                    shades[metric] = shade(sweep, False, now)
                 elif target is None:
                     shades[metric] = UNKNOWN_COLOR
                 else:
                     levels[metric] = target + (levels[metric] - target) * math.exp(-dt / TEMP_MOTION)
                     shades[metric] = shade(levels[metric], target >= 1.0, now)
+                    stops.append((levels[metric], target >= 1.0))
+            stops.sort(key=lambda stop: stop[0], reverse=True)
 
             for index, assignments in plans.items():
                 colors = list(devices[index].colors)  # LEDs not in the layout keep theirs
-                for led, metric in assignments:
-                    colors[led] = shades[metric]
+                for led, shows in assignments:
+                    if isinstance(shows, str):
+                        colors[led] = shades[shows]
+                    elif sweep is not None:
+                        colors[led] = shade(sweep, False, now) if shows[1] <= sweep else OFF
+                    else:
+                        colors[led] = gradient_shade(stops, shows[1], now)
                 previous, when = sent.get(index, (None, 0.0))
                 if colors != previous or now - when >= RGB_RESEND:
                     client.update_leds(index, colors)
@@ -1063,7 +1113,7 @@ def run(writer, gpu):
             if intro < INTRO_SECONDS:
                 meter.jump(math.sin(math.pi * intro / INTRO_SECONDS))
             else:
-                meter.update(target, dt, now)
+                meter.update(target, dt)
 
         frame = [kv for meter in meters for kv in meter.render(now)]
         frame += heartbeat.render(dt, cpu_load)
@@ -1110,7 +1160,8 @@ def run_rgb_list():
         print(f"{device.name}  (device {device.index})")
         shows = dict(plans.get(device.index, []))
         for name, first, count in device.zones:
-            metrics = [shows[led] for led in range(first, first + count) if led in shows]
+            metrics = [describe_shows(shows[led]) for led in range(first, first + count)
+                       if led in shows]
             # collapse runs: cpu cpu gpu gpu -> cpu gpu
             runs = [m for i, m in enumerate(metrics) if i == 0 or m != metrics[i - 1]]
             what = " ".join(runs) if runs else "-"

@@ -1979,12 +1979,12 @@
             "name": ""
         },
         "open_profile": {
-            "enabled": false,
-            "name": ""
+            "enabled": true,
+            "name": "Desktop-Aura"
         },
         "resume_profile": {
-            "enabled": false,
-            "name": ""
+            "enabled": true,
+            "name": "Desktop-Aura"
         },
         "service_shutdown_profile": {
             "enabled": false,

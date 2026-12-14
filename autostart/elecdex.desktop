@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=elecdex
-Comment=Sci-fi terminal and system monitor, started at login by Desktop-Aura
-Exec=/opt/elecdex/elecdex
+Name=elecdex (Desktop-Aura)
+Comment=elecdex on every monitor, each with its own profile, started at login by Desktop-Aura
+# setup.sh puts your home folder in place of the placeholder below as it installs this file.
+Exec=@HOME@/.config/elecdex-monitors.py --login
 TryExec=/opt/elecdex/elecdex
 Icon=elecdex
 Terminal=false
-StartupWMClass=elecdex
