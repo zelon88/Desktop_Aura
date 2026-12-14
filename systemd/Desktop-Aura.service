@@ -1,0 +1,15 @@
+[Unit]
+Description=Desktop-Aura keyboard meters (ckb-monitor)
+# Needs ckb-next's Pipe animation, which only exists once you are logged in and
+# ckb-next is running. ckb-monitor waits for it, so no ordering is needed here.
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I %h/.config/ckb-monitor.py
+# Stay dead when killed or stopped: never restart automatically.
+Restart=no
+# SIGHUP and SIGTERM are normal ways to stop it, not failures.
+SuccessExitStatus=129 143
+
+[Install]
+WantedBy=default.target

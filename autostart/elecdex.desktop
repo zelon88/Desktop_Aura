@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=elecdex
+Comment=Sci-fi terminal and system monitor, started at login by Desktop-Aura
+Exec=/opt/elecdex/elecdex
+TryExec=/opt/elecdex/elecdex
+Icon=elecdex
+Terminal=false
+StartupWMClass=elecdex
