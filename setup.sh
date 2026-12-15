@@ -527,7 +527,11 @@ main() {
     install_monitor
 
     step "Done"
-    note "At boot:  ckb-next-daemon, the it87 sensor driver"
+    if [[ -f "$IT87_MODULES_LOAD" ]]; then
+        note "At boot:  ckb-next-daemon, the it87 sensor driver"
+    else
+        note "At boot:  ckb-next-daemon (run ./setup.sh without --user for the it87 sensor driver)"
+    fi
     note "At login: ckb-next and OpenRGB (tray), elecdex on every monitor,"
     note "          $SERVICE (keyboard meters and case lighting)"
     note "None of them restart on their own: kill one and it stays dead."
