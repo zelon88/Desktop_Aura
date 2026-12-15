@@ -9,6 +9,7 @@ machine.
 | Piece | What it does | Starts | How |
 |---|---|---|---|
 | `ckb-next-daemon` | Corsair keyboard driver | at boot | system service, from the ckb-next install |
+| `it87` | motherboard sensor driver, for the case temperature | at boot | kernel module built by DKMS, loaded by `/etc/modules-load.d/it87.conf` |
 | `ckb-next` | keyboard lighting app, in the system tray | at login, once the tray is up | `~/.config/autostart/ckb-next.autostart.desktop` |
 | `OpenRGB` | drives the motherboard and cooler lighting; its SDK server takes colors from `ckb-monitor` | at login, in the tray once it is up | `~/.config/autostart/desktop-aura-openrgb.desktop` |
 | `ckb-monitor.py` | draws the keyboard meters through ckb-next's Pipe animation, and sends temperature colors to OpenRGB | at login | `Desktop-Aura.service` (systemd user service) |
@@ -37,7 +38,9 @@ next boot or login, or until you start it yourself. If OpenRGB isn't running,
   Wraith Prism. Change it for yours.
 - **An NVIDIA GPU with its driver (`nvidia-smi`) or an AMD GPU (`amdgpu`)**, for
   the GPU meter and temperature. Without either, the numpad stays dark and the
-  GPU lights stay dim gray.
+  GPU lights stay dim gray. Several GPUs work too, of either kind: the numpad
+  shows the busiest one and the GPU lights the hottest.
+- **PipeWire** (Ubuntu's sound server since 22.10), for the microphone keys.
 
 ## The keyboard
 
@@ -65,7 +68,7 @@ rate, on a log scale.
 | → | page allocations | lit above 256 MiB/s; at idle it only blinks now and then |
 | numpad | GPU usage | fills from the bottom row up |
 | Esc | heartbeat | beats faster and redder with CPU load; freezes if `ckb-monitor` dies |
-| Stop, Prev, Play, Next | microphone | a little spectrum in violet, bass on Stop to treble on Next ([below](#the-microphone-keys)) |
+| Stop, Prev, Play, Next | microphones | a violet level bar for whichever mic is loudest ([below](#the-microphone-keys)) |
 | every other key | faint white | the keys' base color, under everything else ([below](#the-ckb-next-profile)) |
 
 When it starts, every meter sweeps up and back down once, which is also a quick
@@ -92,7 +95,9 @@ time, it also cleans the profile up:
   hides the base color on the letter keys
 
 After that, `setup.sh` only checks that Desktop-Aura is still first and current
-and that the Mic layer is there, so changes you make in ckb-next stay.
+and that the media keys are in the Pipe animation (for the [microphone
+keys](#the-microphone-keys)), so changes you make in ckb-next stay. It also
+removes the Mic layer that earlier versions put on the media keys.
 
 ckb-next stacks lighting in layers, from the bottom up:
 
@@ -107,38 +112,44 @@ base color is the background on every key:
 | 1 | Shimmer (Ripple) | logo lights, profile switch | |
 | 2 | Spectrum (Monitor) (Music Visualization) | letters | bars over the base color |
 | 3 | Pipe | the meter keys | `ckb-monitor`; keys it isn't using are transparent |
-| 4 | **Mic (Music Visualization)** | Stop, Prev, Play, Next | added by Desktop-Aura: follows the microphone |
-| 5 | Type lighting (Gradient) | all | flashes the key you press |
+| 4 | Type lighting (Gradient) | all | flashes the key you press |
 
 - **Brighter or dimmer background:** in the Lighting tab, select all keys (or
   just some) and pick a color: `#121212` is 7%, `#262626` is 15%, black turns
   it off. The Brightness menu next to it dims everything, meters included.
 - **Setting the meters up by hand:** add a **Pipe** animation to the mode
   (leave `fifonum` at 0) and give it every key in the keyboard table.
-- **Removing the Mic layer:** `setup.sh` puts it back if it is missing. To keep
-  it gone, delete it and don't rerun `setup.sh`, or remove that part of
-  `ckb-next/aura-profile.py`.
 
 ### The microphone keys
 
-*Mic* listens to the default input device, which is the microphone jack unless
-you choose another in your sound settings. Each key is one band of the
-spectrum, bass on Stop to treble on Next, and lights violet for a moment when
-its band is loud. With nothing plugged in, or in silence, the base color shows.
-In its settings:
+Stop, Prev, Play and Next are a level bar for your microphones, in violet: the
+louder you speak, the more keys light, from Stop. `ckb-monitor` listens to
+every microphone PipeWire has (on this machine, the USB mic and the
+motherboard's mic jack) and shows whichever is loudest, so it doesn't matter
+which one you speak into or which is the default input. A mic plugged in or
+removed is noticed within 5 seconds.
 
-- **Sensitivity** (20 here): lower lights the keys at quieter sounds.
-- **Single colour**: all four glow together with the volume instead.
+Each mic is measured against its own background noise, which `ckb-monitor`
+keeps track of: about 11 dB above it lights Stop, and about 33 dB lights all
+four. So the keys stay dark in a quiet room whatever the mic's gain, and a fan
+the mic always hears doesn't keep them lit. Sound that is much louder than the
+background, such as game audio from speakers next to the mic, does light them.
+`MIC_GATE_DB` and `MIC_RANGE_DB` in `ckb-monitor.py` set those two points.
 
-ckb-next looks up the default input when the animation starts. After you plug
-in a USB microphone or change the default input, switch modes and back (or
-restart ckb-next) for the keys to follow it.
+The sound is only measured, 20 times a second, and is never stored or sent
+anywhere. Volume controls list the streams as Desktop-Aura's *mic meter*. To
+turn it off, start `ckb-monitor` with `--no-mic` ([day to day](#day-to-day)).
+
+Earlier versions used ckb-next's music visualizer for these keys. It lays the
+spectrum across the whole keyboard, so the top row only lit at full volume,
+and it heard only the default input.
 
 ## The case lighting
 
-Each light takes the green → red color of a temperature and pulses once it
-reaches the red end of its scale. The front panel strip shows all four at once,
-as a gradient from the hottest at the bottom to the coolest at the top.
+Each light takes the green → red color of a temperature. Once it reaches the
+red end of its scale it pulses, about once a second, until 3 seconds after it
+drops below. The front panel strip shows all four at once, as a gradient from
+the hottest at the bottom to the coolest at the top.
 
 | Light (OpenRGB device: zone) | Shows |
 |---|---|
@@ -152,27 +163,26 @@ as a gradient from the hottest at the bottom to the coolest at the top.
 
 | Metric | Source on this machine | Green at | Red at |
 |---|---|---|---|
-| CPU | `k10temp` Tdie | 40 °C | 85 °C |
-| GPU | `nvidia-smi` | 35 °C | 85 °C |
+| CPU | `k10temp` Tdie | 40 °C | 74 °C |
+| GPU | `nvidia-smi` | 35 °C | 88 °C |
 | memory | memory use | 0% | 100% |
-| case | the hottest NVMe drive | 30 °C | 70 °C |
+| case | the board's System 1 sensor, through [it87](#the-it87-sensor-driver) | 25 °C | 47 °C |
 
-Memory and case aren't real temperatures here, because Linux can't read a
-sensor for either on this board:
+The red ends are the highest readings this machine reached while gaming, with
+the GTX 1660 Ti at 100%, so at its hottest the lights are red and pulsing.
+`TEMP_SCALE` in `ckb-monitor.py` holds both ends of each scale.
 
-- **Memory:** a DIMM temperature sensor would sit on the motherboard's SMBus,
-  and the `i2c-piix4` driver finds no SMBus adapter. So the memory light shows
-  memory use instead, like the 1 … 0 keys.
-- **Case:** `gigabyte-wmi` loads but reports no usable sensors, and the kernel's
-  `it87` driver isn't loaded. So the case light follows the NVMe drives, which
-  sit in the case air (they also warm up under heavy disk use).
+- **Memory** isn't a real temperature here. A DIMM temperature sensor would
+  sit on the motherboard's SMBus, and the `i2c-piix4` driver finds no SMBus
+  adapter, so the memory light shows memory use instead, like the 1 … 0 keys.
+  If a DIMM sensor (`jc42`, `spd5118`) ever turns up, `ckb-monitor` uses it the
+  next time it starts, scaled 30–70 °C.
+- **Case** is the System 1 sensor, picked in `SENSOR_OVERRIDES` in
+  `ckb-monitor.py`. Without the it87 driver (after a kernel update without its
+  headers, say) the case light follows the hottest NVMe drive instead, scaled
+  30–54 °C.
 
-If a sensor turns up later, for example after loading a newer `it87` driver,
-`ckb-monitor` picks it up by itself the next time it starts: a DIMM sensor
-(`jc42`, `spd5118`) for memory, scaled 30–70 °C, or a board sensor labeled
-System, SYSTIN, Ambient or Case for the case, scaled 25–50 °C. To choose one by
-hand, set `SENSOR_OVERRIDES` in `ckb-monitor.py`. `ckb-monitor.py --temps`
-shows what it reads and from where.
+`ckb-monitor.py --temps` shows what each light reads and from where.
 
 `RGB_LAYOUT` in `ckb-monitor.py` says which light shows what, and `--rgb-list`
 prints OpenRGB's devices and zones next to what each one shows. LEDs that
@@ -213,6 +223,32 @@ show their own effects until then.
 - OpenRGB's own *Start at Login* setting stays off. Its entry can't wait for
   the tray, and OpenRGB rewrites it every time it starts, so Desktop-Aura uses
   an entry of its own. Turning OpenRGB's on as well starts it twice.
+
+### The it87 sensor driver
+
+The board's sensor chips, an ITE IT8688E and IT8792E, are read by the
+out-of-tree [it87](https://github.com/frankcrawford/it87) driver, which knows
+both chips and this board. `it87/` holds a copy of it at upstream commit
+`894c410`, with one change: kernel 6.8 doesn't let modules use
+`device_is_bound()`, so `compat.h` supplies a stand-in. The copy leaves out
+upstream's 32 MB of chip datasheets.
+
+`setup.sh` (not `--user`: this part needs sudo):
+
+- builds and installs it with DKMS, as version `v2.0-28-g894c410-aura1`, in
+  place of the kernel's own `it87` and of any other version in DKMS, and loads
+  it
+- loads it at every boot (`/etc/modules-load.d/it87.conf`)
+- installs this board's sensor names for `sensors`
+  (`/etc/sensors.d/gigabyte-it87.conf`): System 1, System 2, VRM MOS, PCH,
+  PCIEX16 and the rest. The driver itself names nothing, so
+  `ckb-monitor.py --temps` calls System 1 `it8688_4008090b temp1`.
+
+DKMS builds it again for each new kernel whose headers are installed. If the
+case light falls back to the NVMe drives after a kernel update, install that
+kernel's headers (`sudo apt install linux-headers-$(uname -r)`) and rerun
+`./setup.sh`. After changing anything in `it87/`, raise the number at the end
+of `IT87_VERSION` in `setup.sh`, so DKMS builds it again.
 
 ## elecdex on every monitor
 
@@ -256,7 +292,7 @@ Run it as your own user, from a terminal in your desktop session. It asks for
 sudo when it needs it and skips anything already done, so it is safe to rerun.
 In order, it:
 
-1. installs ckb-next's build dependencies with apt
+1. installs ckb-next's build dependencies, DKMS and lm-sensors with apt
 2. builds and installs [ckb-next](https://github.com/ckb-next/ckb-next) 0.6.2
    from source, unless that version or newer is already installed
 3. enables `ckb-next-daemon` at boot, with a drop-in
@@ -268,27 +304,29 @@ In order, it:
    and Hardware Sync plugins, and the hidapi build it needs, from OpenRGB's
    Codeberg releases (each file checked against a SHA-256 kept in `setup.sh`),
    unless they are installed
-6. installs the ckb-next profile from `ckb-next/ckb-next.conf`, but only if you
+6. builds and installs the [it87 sensor driver](#the-it87-sensor-driver) with
+   DKMS, loads it now and at every boot, and installs the board's sensor names
+7. installs the ckb-next profile from `ckb-next/ckb-next.conf`, but only if you
    don't have one yet
-7. makes your ckb-next profile [Desktop-Aura › Main](#the-ckb-next-profile),
+8. makes your ckb-next profile [Desktop-Aura › Main](#the-ckb-next-profile),
    cleaning it up the first time. ckb-next is closed for this (it saves your
    profile as it quits), your profile is backed up next to itself, and ckb-next
    is started again.
-8. installs OpenRGB's settings and zone layout from `openrgb/`, but only the
+9. installs OpenRGB's settings and zone layout from `openrgb/`, but only the
    files you don't have yet; has OpenRGB make the
    [Desktop-Aura profile](#openrgb-at-login) if it doesn't exist, and sets
    OpenRGB to load it when it opens and after sleep. OpenRGB has to be closed
    for this part: if it is running, `setup.sh` says so and leaves it for the
    next run.
-9. sets ckb-next and OpenRGB (with its SDK server on) to start at login once the
+10. sets ckb-next and OpenRGB (with its SDK server on) to start at login once the
    tray is up, and elecdex to open on every monitor at login; starts ckb-next
    and OpenRGB now if they aren't running, and opens elecdex on any monitor that
    doesn't have it
-10. installs `ckb-monitor.py` to `~/.config/` and enables `Desktop-Aura.service`
+11. installs `ckb-monitor.py` to `~/.config/` and enables `Desktop-Aura.service`
 
 | Option | Does |
 |---|---|
-| `--user` | only steps 6–10, with no sudo. Use it after a `git pull`, or after editing `ckb-monitor.py` or `elecdex-monitors.py`. |
+| `--user` | only steps 7–11, with no sudo. Use it after a `git pull`, or after editing `ckb-monitor.py` or `elecdex-monitors.py`. |
 | `--profile` | replaces your ckb-next profile and OpenRGB settings with the repo's (yours are backed up next to them). ckb-next is closed and restarted for it; quit OpenRGB first. |
 | `--save-profile` | copies your current ckb-next profile and OpenRGB settings into the repo, so you can commit them |
 
@@ -310,6 +348,7 @@ systemctl --user disable Desktop-Aura     # don't start at login
 - **Keyboard only:** add `--no-rgb` to `ExecStart` in
   `~/.config/systemd/user/Desktop-Aura.service`, then
   `systemctl --user daemon-reload && systemctl --user restart Desktop-Aura`.
+  `--no-mic` there leaves the microphones alone.
 - **Change the meters or the case lighting:** edit `ckb-monitor.py` here, then
   run `./setup.sh --user`.
 - **Keep lighting changes:** run `./setup.sh --save-profile` and commit.
@@ -337,9 +376,14 @@ systemctl --user disable Desktop-Aura     # don't start at login
   tab.
 - **A case light shows the wrong thing, or stays dark:** run `--rgb-list`. The
   log also names any `RGB_LAYOUT` line whose device or zone OpenRGB doesn't have.
-- **The media keys never light:** check that the right input is the default in
-  your sound settings and isn't muted, then see [the microphone
-  keys](#the-microphone-keys).
+- **The media keys never light:** check that the mic isn't muted, in your
+  sound settings or on the mic itself, and that `wpctl status` lists it under
+  Sources. If the log says "can't list microphones", `ckb-monitor` can't reach
+  PipeWire. See [the microphone keys](#the-microphone-keys).
+- **`--temps` says the case comes from the "hottest NVMe drive":** the it87
+  driver isn't loaded. `lsmod | grep it87` shows whether it is, and
+  `dkms status it87` whether it is built for the running kernel. See [the it87
+  sensor driver](#the-it87-sensor-driver).
 - **ckb-next's tray icon is missing after login:** turning "Start ckb-next at
   login" off and back on in ckb-next rewrites its autostart file without the
   line that makes it wait for the tray. Run `./setup.sh --user` to put it back.
@@ -366,6 +410,8 @@ systemctl --user disable Desktop-Aura     # don't start at login
 | `ckb-next/aura-profile.py` | not installed: `setup.sh` runs it to set up the Desktop-Aura profile |
 | `openrgb/OpenRGB.json`, `openrgb/Configuration.json` | `~/.config/OpenRGB/` (only if missing, or with `--profile`) |
 | `openrgb/aura-openrgb.py` | not installed: `setup.sh` runs it to have OpenRGB load the Desktop-Aura profile |
+| `it87/` (the driver's source) | `/usr/src/it87-v2.0-28-g894c410-aura1/`, which DKMS builds into the kernel's modules |
+| `it87/Sensors configs/Gigabyte/` | not installed: `setup.sh` runs its `install-sensorsd.sh` to make `/etc/sensors.d/gigabyte-it87.conf` |
 
 `ckb-next/ckb-next.conf` is keyed by the keyboard's serial number, so it applies
 to the same keyboard on any machine. That serial is visible to anyone who can
@@ -378,4 +424,6 @@ in `openrgb/Configuration.json`.
 [OpenRGB](https://codeberg.org/OpenRGB/OpenRGB) (GPL-2.0) drives the case
 lighting, and [elecdex](https://github.com/kurouna/elecdex) (GPL-3.0) is by
 kurouna. All three are downloaded from their own projects by `setup.sh`, not
-stored here.
+stored here. The [it87](https://github.com/frankcrawford/it87) driver (GPL-2.0)
+reads the board's sensors; `it87/` is a copy of it, with its license in
+`it87/COPYING`.

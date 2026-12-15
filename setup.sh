@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Desktop-Aura setup: installs ckb-next (built from source), OpenRGB, elecdex
-# and ckb-monitor (keyboard meters and temperature-colored case lighting), sets
+# Desktop-Aura setup: installs ckb-next (built from source), OpenRGB, elecdex,
+# the it87 sensor driver (DKMS) and ckb-monitor (keyboard meters and
+# temperature-colored case lighting), sets
 # up the Desktop-Aura profiles in ckb-next and OpenRGB, and makes everything
 # start at boot or login.
 # Safe to rerun: finished steps are skipped, and sudo is only used when a
@@ -42,8 +43,14 @@ ELECDEX_LAUNCHER="$CONFIG/elecdex-monitors.py"
 ELECDEX_AUTOSTART="$CONFIG/autostart/elecdex.desktop"
 DAEMON_DROPIN="/etc/systemd/system/ckb-next-daemon.service.d/desktop-aura.conf"
 
+# The it87 driver in it87/: upstream's version, plus "-aura" and a number to
+# raise whenever this repo's copy changes, so DKMS rebuilds it.
+IT87_VERSION="v2.0-28-g894c410-aura1"
+IT87_MODULES_LOAD="/etc/modules-load.d/it87.conf"
+IT87_SENSORS_D="/etc/sensors.d/gigabyte-it87.conf"
+
 # ckb-next's build dependencies on Ubuntu 24.04, plus what this script uses
-PACKAGES=(build-essential cmake git pkg-config curl python3
+PACKAGES=(build-essential cmake git pkg-config curl python3 dkms lm-sensors
           libudev-dev qtbase5-dev zlib1g-dev libpulse-dev libquazip5-dev
           libqt5x11extras5-dev libxcb-screensaver0-dev libxcb-ewmh-dev libxcb1-dev
           qttools5-dev libdbusmenu-qt5-dev)
@@ -207,6 +214,76 @@ install_openrgb() {
     done
     sudo apt-get install -y "${files[@]}"
     rm -rf "$dir"
+}
+
+# The it87 driver reads the board's sensor chips (the "case" light's System 1
+# sensor). DKMS builds it for the running kernel and rebuilds it for new ones
+# whose headers are installed.
+install_it87() {
+    step "it87 sensor driver $IT87_VERSION (DKMS)"
+    local kernel src other loaded names
+    kernel="$(uname -r)"
+    src="/usr/src/it87-$IT87_VERSION"
+    if [[ -z "$(deb_version "linux-headers-$kernel")" ]]; then
+        note "installing the kernel headers DKMS builds against"
+        sudo apt-get install -y "linux-headers-$kernel"
+    fi
+    if dkms status -m it87 -v "$IT87_VERSION" -k "$kernel" 2>/dev/null | grep -q ': installed'; then
+        note "built and installed for $kernel"
+    else
+        # Any other it87 in DKMS (an older one from here, or one installed by
+        # hand) would fight this one over the module.
+        for other in $(dkms status -m it87 2>/dev/null | sed -n 's|^it87/\([^,:]*\)[,:].*|\1|p' | sort -u); do
+            [[ "$other" == "$IT87_VERSION" ]] && continue
+            note "removing it87 $other from DKMS"
+            sudo dkms remove -m it87 -v "$other" --all
+            sudo rm -rf "/usr/src/it87-$other"
+        done
+        # What the driver's own `make dkms` does, with this repo's version.
+        if [[ -z "$(dkms status -m it87 -v "$IT87_VERSION" 2>/dev/null)" ]]; then
+            sudo rm -rf "$src"
+            sudo install -D -m 644 -t "$src" "$REPO"/it87/{dkms.conf,Makefile,compat.h,it87.c}
+            sudo sed -i "s/^PACKAGE_VERSION=.*/PACKAGE_VERSION=\"$IT87_VERSION\"/" "$src/dkms.conf"
+            echo "$IT87_VERSION" | sudo tee "$src/VERSION" >/dev/null
+            sudo dkms add -m it87 -v "$IT87_VERSION"
+        fi
+        sudo dkms build -m it87 -v "$IT87_VERSION" -k "$kernel"
+        sudo dkms install --force -m it87 -v "$IT87_VERSION" -k "$kernel"
+        note "built and installed for $kernel"
+    fi
+
+    loaded="$(cat /sys/module/it87/version 2>/dev/null || true)"
+    if [[ "$loaded" != "$IT87_VERSION" ]]; then
+        if [[ -n "$loaded" ]] && ! sudo modprobe -r it87; then
+            note "it87 $loaded is in use and stays loaded; $IT87_VERSION loads at the next boot"
+        elif sudo modprobe it87; then
+            note "loaded"
+        else
+            note "it87 didn't load; the kernel log says why: sudo dmesg | grep -i it87"
+        fi
+    fi
+    if [[ "$(cat "$IT87_MODULES_LOAD" 2>/dev/null)" != it87 ]]; then
+        echo it87 | sudo tee "$IT87_MODULES_LOAD" >/dev/null
+        note "loads at boot ($IT87_MODULES_LOAD)"
+    else
+        note "loads at boot"
+    fi
+
+    # Names for the board's sensors in `sensors` (System 1, VRM MOS, PCH, ...),
+    # for Gigabyte boards the driver identifies.
+    names="$(mktemp -d)"
+    if sh "$REPO/it87/Sensors configs/Gigabyte/install-sensorsd.sh" --dest "$names" >/dev/null 2>&1 &&
+            [[ -f "$names/gigabyte-it87.conf" ]]; then
+        if cmp -s "$names/gigabyte-it87.conf" "$IT87_SENSORS_D"; then
+            note "sensor names in place"
+        else
+            sudo install -D -m 644 "$names/gigabyte-it87.conf" "$IT87_SENSORS_D"
+            note "installed sensor names: $IT87_SENSORS_D"
+        fi
+    else
+        note "no Gigabyte sensor names for this board: skipped"
+    fi
+    rm -rf "$names"
 }
 
 # ckb-next keeps its profiles in memory and writes them back as it quits, so it
@@ -438,6 +515,7 @@ main() {
         setup_daemon
         install_elecdex
         install_openrgb
+        install_it87
     fi
     install_profile
     install_ckb_profile
@@ -449,7 +527,7 @@ main() {
     install_monitor
 
     step "Done"
-    note "At boot:  ckb-next-daemon"
+    note "At boot:  ckb-next-daemon, the it87 sensor driver"
     note "At login: ckb-next and OpenRGB (tray), elecdex on every monitor,"
     note "          $SERVICE (keyboard meters and case lighting)"
     note "None of them restart on their own: kill one and it stays dead."

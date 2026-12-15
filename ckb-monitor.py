@@ -25,22 +25,32 @@ Keyboard meters
   Up / Down             memory paging      page-in (disk to RAM) / page-out (RAM to disk)
   Left                  major page faults  a program had to wait for a page from disk
   Right                 page allocations   lit above 256 MiB/s; at idle, a rare blink
-  numpad                GPU usage          fills from the bottom row up
+  numpad                GPU usage          fills from the bottom row up; with several
+                                           GPUs, the busiest one
+  Stop Prev Play Next   microphones        a violet level bar for the loudest mic,
+                                           measured above its own background noise
   Esc                   heartbeat          beats faster and redder with CPU load,
                                            and freezes if the script dies
+
+  The mic bar listens to every microphone through PipeWire (pw-record), and
+  notices one plugged in or removed within MIC_RESCAN seconds. Sound is only
+  measured, never kept. --no-mic leaves the microphones alone.
 
   On start every meter sweeps up and back down once, a quick check that all the
   keys light. --test lights each key in turn and prints its name.
 
 Case lighting (OpenRGB)
-  Each light takes the green > red color of a temperature: CPU, GPU, memory or
-  case. A light at or past the red end of its scale pulses. RGB_LAYOUT below
-  says which light shows what. A strip can be split into bands, one per metric,
-  or show all four as one gradient, sorted from the hottest at one end to the
-  coolest at the other (the front panel strip, hottest at the bottom).
+  Each light takes the green > red color of a temperature: CPU, GPU (the
+  hottest, with several), memory or case. A light at or past the red end of its
+  scale (TEMP_SCALE) pulses, and keeps pulsing TEMP_ALERT_HOLD seconds after.
+  RGB_LAYOUT below says which light shows what. A strip can be split into
+  bands, one per metric, or show all four as one gradient, sorted from the
+  hottest at one end to the coolest at the other (the front panel strip,
+  hottest at the bottom).
   Memory and case need a sensor the kernel can read. With no DIMM sensor the
-  memory light shows memory use instead; with no case sensor on the board the
-  case light follows the hottest NVMe drive. --temps shows what was picked.
+  memory light shows memory use instead; with no case sensor on the board (the
+  it87 driver isn't loaded) the case light follows the hottest NVMe drive.
+  --temps shows what was picked.
   OpenRGB has to be running with its SDK server on (openrgb --server, or Start
   Server on its SDK Server tab). Until it is, the keyboard carries on alone and
   OpenRGB is tried again every few seconds. Stopping leaves the lights as they
@@ -56,6 +66,7 @@ Setup and layering
 Usage
   ckb-monitor.py                run
   ckb-monitor.py --no-rgb       run, keyboard only
+  ckb-monitor.py --no-mic       run, without listening to the microphones
   ckb-monitor.py --test         light each key in turn and print its name
   ckb-monitor.py --temps        print the temperatures and where they come from
   ckb-monitor.py --rgb-list     print OpenRGB's devices and zones, and what each shows
@@ -67,8 +78,10 @@ Colors, speeds, scales and the case-lighting layout are constants below.
 """
 
 import argparse
+import array
 import fcntl
 import glob
+import json
 import math
 import os
 import re
@@ -108,6 +121,7 @@ GPU_SEGMENTS = [  # numpad rows, bottom to top; tall keys light with their lower
     ["num7", "num8", "num9"],
     ["numlock", "numslash", "numstar", "numminus"],
 ]
+MIC_SEGMENTS = [["stop"], ["prev"], ["play"], ["next"]]
 HEARTBEAT_KEY = "esc"  # None turns the heartbeat off
 
 # --- Color -------------------------------------------------------------------
@@ -120,6 +134,7 @@ SEVERITY = [  # (level 0-1, (r, g, b)); every meter's color follows its level
     (1.0, (255, 0, 0)),
 ]
 TEST_COLOR = (0, 255, 0)
+MIC_COLOR = (180, 0, 255)  # violet: a sound level, not a load
 
 # --- Scale -------------------------------------------------------------------
 
@@ -136,6 +151,11 @@ IO_SCALE = {
     "major_faults": (0.0, 10.0, 5000.0),   # per second
     "mem_alloc": (256.0, 1024.0, 4096.0),  # MiB/s; idle here: median ~25, peaks ~300
 }
+# Microphones: a mic's level is how far it is above its own background noise,
+# so it lights when someone speaks into it, whatever its gain.
+MIC_GATE_DB = 6.0     # dB above the background where the bar starts...
+MIC_RANGE_DB = 30.0   # ...and how many more fill it
+MIC_FLOOR_RISE = 0.5  # dB/s the background estimate creeps up; it drops at once
 RAM_ALERT_PCT = 90.0
 SWAP_ALERT_SECONDS = 3.0  # keep the RAM alert this long after the last swapping
 
@@ -146,12 +166,13 @@ CPU_MOTION = (0.12, 0.45)
 RAM_MOTION = (0.3, 0.6)
 IO_MOTION = (0.05, 0.7)  # an I/O key's color
 GPU_MOTION = (0.15, 0.5)
+MIC_MOTION = (0.03, 0.25)
 IO_HOLD = 0.3  # seconds an I/O key stays lit after its activity stops
 
 # A key comes on this share of a key past the middle of its step, and goes out
 # the same share below it.
 STEP_HYSTERESIS = 0.15
-ALERT_HZ = 1.5      # alert pulse rate
+ALERT_HZ = 1.5      # keyboard alert pulse rate (the RAM bar)
 BLINK_HZ = 2.0      # pegged-CPU blink rate
 ALERT_MIN = 0.25    # alert pulse dimmest point
 INTRO_SECONDS = 1.2           # start-up sweep; 0 skips it
@@ -168,6 +189,8 @@ RGB_RETRY = 5.0       # seconds between attempts to reach OpenRGB
 RGB_BRIGHTNESS = 1.0  # 0-1, scales every color sent to OpenRGB
 TEMP_HZ = 1           # temperature reads per second
 TEMP_MOTION = 2.0     # seconds; how quickly a light follows its temperature
+TEMP_ALERT_HZ = 1.1   # pulse rate of a light at or past the red end of its scale
+TEMP_ALERT_HOLD = 3.0  # seconds a light keeps pulsing after its last reading that hot
 UNKNOWN_COLOR = (24, 24, 24)  # a light whose metric can't be read
 OFF = (0, 0, 0)
 
@@ -196,18 +219,21 @@ RGB_LAYOUT = [
     ("X570 AORUS ULTRA", "D_LED2", HOT_FIRST, 30),
 ]
 
-# Temperature (°C) at the green and the red end of each metric's scale.
+# Temperature (°C) at the green and the red end of each metric's scale. The red
+# ends are what this machine reached gaming on 2026-12-15 (GTX 1660 Ti at 100%).
 TEMP_SCALE = {
-    "cpu": (40.0, 85.0),   # Ryzen Tdie / Intel package
-    "gpu": (35.0, 85.0),
+    "cpu": (40.0, 74.0),   # Ryzen Tdie / Intel package
+    "gpu": (35.0, 88.0),
     "mem": (30.0, 70.0),   # DIMM sensor
-    "case": (25.0, 50.0),  # board sensor
-    "nvme": (30.0, 70.0),  # case stand-in: the hottest NVMe drive
+    "case": (25.0, 47.0),  # board sensor
+    "nvme": (30.0, 54.0),  # case stand-in: the hottest NVMe drive
 }
-# Pick a sensor by hand: metric -> (hwmon chip, label), as --temps and `sensors`
-# name them. Example, once a board sensor driver is loaded:
-#   SENSOR_OVERRIDES = {"case": ("it8792", "temp3")}
-SENSOR_OVERRIDES = {}
+# Pick a sensor by hand: metric -> (hwmon chip, label), as --temps names them.
+# The it87 driver (it87/ in this repo) gives no labels, so a sensor is "tempN";
+# `sensors` shows the board's names once setup.sh has installed them.
+SENSOR_OVERRIDES = {
+    "case": ("it8688_4008090b", "temp1"),  # X570 AORUS ULTRA: "System 1"
+}
 CPU_SENSORS = [  # first one present wins
     ("k10temp", "Tdie"), ("zenpower", "Tdie"), ("k10temp", "Tctl"),
     ("coretemp", "Package id 0"), ("cpu_thermal", "temp1"),
@@ -226,8 +252,15 @@ SECTOR_BYTES = 512  # /proc/diskstats always counts 512-byte sectors
 PAGE_BYTES = os.sysconf("SC_PAGE_SIZE")
 MIB = 1024 * 1024
 
-NVIDIA_SMI = [
-    "nvidia-smi", "--id=0", "--query-gpu=utilization.gpu,temperature.gpu",
+MIC_RATE = 16000     # samples per second asked of PipeWire
+MIC_CHUNK = 0.05     # seconds of sound per level reading
+MIC_RESCAN = 5.0     # seconds between looks for microphones plugged in or removed
+MIC_STALE = 0.5      # seconds; a mic with no newer reading counts as silent
+PW_RECORD = ["pw-record", "-P", '{ application.name = "Desktop-Aura" media.name = "mic meter" }',
+             "--format", "s16", "--rate", str(MIC_RATE), "--channels", "1", "--latency", "50ms"]
+
+NVIDIA_SMI = [  # every NVIDIA GPU, one line each per loop
+    "nvidia-smi", "--query-gpu=index,utilization.gpu,temperature.gpu",
     "--format=csv,noheader,nounits", "--loop-ms=250",
 ]
 
@@ -268,9 +301,9 @@ def log_level(rate, knee, full):
     return clamp(math.log1p(rate / knee) / math.log1p(full / knee))
 
 
-def alert_gain(now):
+def alert_gain(now, hz=ALERT_HZ):
     """Brightness of an alert pulse at time now, ALERT_MIN to 1."""
-    wave = 0.5 + 0.5 * math.cos(2 * math.pi * ALERT_HZ * now)
+    wave = 0.5 + 0.5 * math.cos(2 * math.pi * hz * now)
     return ALERT_MIN + (1.0 - ALERT_MIN) * wave
 
 
@@ -339,6 +372,7 @@ def read_diskstats():
 
 
 # --- GPU readers: read() is busy %, temp() is °C; None if unknown -----------
+# With more than one GPU, read() is the busiest one and temp() the hottest.
 
 def read_temp(path):
     """A hwmon temperature input in °C, or None."""
@@ -369,8 +403,14 @@ class AmdGpuReader:
         pass
 
 
+def highest(values):
+    """The largest value that isn't None, or None."""
+    known = [v for v in values if v is not None]
+    return max(known) if known else None
+
+
 class NvidiaReader:
-    """Keeps one `nvidia-smi --loop-ms` process running and holds its latest line.
+    """Keeps one `nvidia-smi --loop-ms` process running and holds each GPU's latest line.
 
     Much cheaper than starting nvidia-smi on every sample, which also showed up on
     the CPU meter. A sample older than STALE_AFTER counts as unknown.
@@ -380,8 +420,8 @@ class NvidiaReader:
     RESTART_DELAY = 5.0  # seconds before restarting nvidia-smi if it exits
 
     def __init__(self):
-        # (monotonic time, busy %, °C), replaced in one assignment
-        self._sample = (0.0, None, None)
+        # GPU index -> (monotonic time, busy %, °C); each entry replaced in one assignment
+        self._samples = {}
         self._proc = None
         self._running = True
         threading.Thread(target=self._run, name="nvidia-smi", daemon=True).start()
@@ -393,8 +433,9 @@ class NvidiaReader:
                     NVIDIA_SMI, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
                 for line in self._proc.stdout:
                     fields = line.split(",")
-                    if len(fields) == 2:
-                        self._sample = (time.monotonic(), *map(to_float, fields))
+                    if len(fields) == 3:
+                        index, busy, temp = (field.strip() for field in fields)
+                        self._samples[index] = (time.monotonic(), to_float(busy), to_float(temp))
                 self._proc.wait()
             except OSError:
                 pass
@@ -402,14 +443,15 @@ class NvidiaReader:
                 time.sleep(self.RESTART_DELAY)
 
     def _fresh(self):
-        stamp, busy, temp = self._sample
-        return (busy, temp) if time.monotonic() - stamp <= self.STALE_AFTER else (None, None)
+        now = time.monotonic()
+        return [(busy, temp) for stamp, busy, temp in list(self._samples.values())
+                if now - stamp <= self.STALE_AFTER]
 
     def read(self):
-        return self._fresh()[0]
+        return highest(busy for busy, _ in self._fresh())
 
     def temp(self):
-        return self._fresh()[1]
+        return highest(temp for _, temp in self._fresh())
 
     def close(self):
         self._running = False
@@ -432,19 +474,151 @@ class NoGpuReader:
         pass
 
 
+class GpuReaders:
+    """Several GPU readers as one: the busiest GPU's load, the hottest GPU's temperature."""
+
+    def __init__(self, readers):
+        self.readers = readers
+
+    def read(self):
+        return highest(reader.read() for reader in self.readers)
+
+    def temp(self):
+        return highest(reader.temp() for reader in self.readers)
+
+    def close(self):
+        for reader in self.readers:
+            reader.close()
+
+
 def open_gpu_reader():
-    """Pick a GPU source: amdgpu sysfs first, then nvidia-smi."""
+    """Find every GPU: amdgpu ones through sysfs, NVIDIA ones through nvidia-smi.
+    Returns (reader, what was found, in words)."""
+    readers, found = [], []
     for card in sorted(glob.glob("/sys/class/drm/card*")):
         device = os.path.join(card, "device")
         if re.fullmatch(r"card\d+", os.path.basename(card)) and \
                 os.path.exists(os.path.join(device, "gpu_busy_percent")):
-            return AmdGpuReader(device), f"amdgpu ({device})"
+            readers.append(AmdGpuReader(device))
+            found.append(f"amdgpu ({device})")
     try:
-        subprocess.run(NVIDIA_SMI[:-1], stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=5, check=True)
+        listed = subprocess.run(NVIDIA_SMI[:-1], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                text=True, timeout=5, check=True).stdout
     except (OSError, subprocess.SubprocessError):
+        listed = ""
+    nvidia = sum(1 for line in listed.splitlines() if line.strip())
+    if nvidia:
+        readers.append(NvidiaReader())
+        found.append("nvidia-smi" + (f" ({nvidia} GPUs)" if nvidia > 1 else ""))
+    if not readers:
         return NoGpuReader(), "none (numpad stays dark)"
-    return NvidiaReader(), "nvidia-smi"
+    if len(found) > 1 or nvidia > 1:
+        found.append("busiest on the numpad, hottest for the GPU light")
+    return (readers[0] if len(readers) == 1 else GpuReaders(readers)), "; ".join(found)
+
+
+# --- Microphones -------------------------------------------------------------
+
+class Microphones:
+    """Listens to every microphone PipeWire has, one pw-record each, and keeps
+    each one's level (0-1) above its own background noise. level() is the
+    loudest. Microphones plugged in or removed are noticed within MIC_RESCAN
+    seconds. Nothing is kept: each chunk of sound becomes one number.
+    """
+
+    def __init__(self):
+        self._levels = {}  # node name -> (monotonic time, level); entries replaced whole
+        self._procs = {}   # node name -> pw-record process
+        self._stop = threading.Event()
+        threading.Thread(target=self._watch, name="microphones", daemon=True).start()
+
+    @staticmethod
+    def sources():
+        """The node name of every audio input PipeWire has, or None if it can't be asked."""
+        try:
+            dump = subprocess.run(["pw-dump"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                  timeout=5, check=True).stdout
+            objects = json.loads(dump)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return None
+        names = set()
+        for obj in objects:
+            props = (obj.get("info") or {}).get("props") or {}
+            if props.get("media.class") == "Audio/Source" and props.get("node.name"):
+                names.add(props["node.name"])
+        return names
+
+    def _watch(self):
+        warned, reported = False, None
+        while not self._stop.is_set():
+            names = self.sources()
+            if names is None:
+                if not warned:
+                    print("ckb-monitor: can't list microphones yet (is PipeWire running? pw-dump "
+                          f"comes with it); trying every {MIC_RESCAN:.0f} s.", file=sys.stderr, flush=True)
+                    warned = True
+            else:
+                if names != reported:
+                    print("ckb-monitor: microphones: " + (", ".join(sorted(names)) or "none") + ".",
+                          file=sys.stderr, flush=True)
+                    reported = names
+                for name, proc in list(self._procs.items()):
+                    if name not in names or proc.poll() is not None:
+                        self._end(name)
+                for name in sorted(names - set(self._procs)):
+                    if self._stop.is_set():
+                        break
+                    try:
+                        proc = subprocess.Popen(PW_RECORD + ["--target", name, "-"],
+                                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                    except OSError:
+                        continue
+                    self._procs[name] = proc
+                    threading.Thread(target=self._listen, args=(name, proc),
+                                     name=f"mic {name}", daemon=True).start()
+            self._stop.wait(MIC_RESCAN)
+
+    def _listen(self, name, proc):
+        size = int(MIC_RATE * MIC_CHUNK) * 2  # 16-bit samples
+        floor = None
+        while True:
+            data = proc.stdout.read(size)
+            if len(data) < 2:
+                break
+            samples = array.array("h", data[:len(data) // 2 * 2])
+            rms = math.sqrt(sum(x * x for x in samples) / len(samples)) / 32768
+            db = 20 * math.log10(rms) if rms > 1e-5 else -100.0
+            floor = db if floor is None else min(db, floor + MIC_FLOOR_RISE * MIC_CHUNK)
+            self._levels[name] = (time.monotonic(),
+                                  clamp((db - floor - MIC_GATE_DB) / MIC_RANGE_DB))
+        self._levels.pop(name, None)
+
+    def _end(self, name):
+        proc = self._procs.pop(name, None)
+        if proc and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+    def level(self):
+        now = time.monotonic()
+        return max((level for stamp, level in list(self._levels.values())
+                    if now - stamp <= MIC_STALE), default=0.0)
+
+    def close(self):
+        self._stop.set()
+        for name in list(self._procs):
+            self._end(name)
+
+
+class NoMicrophones:
+    def level(self):
+        return 0.0
+
+    def close(self):
+        pass
 
 
 # --- Sampling ----------------------------------------------------------------
@@ -508,14 +682,19 @@ class Sampler:
 class Meter:
     """A bar of whole keys."""
 
-    def __init__(self, name, segments, motion, value, caps=(None, None), blink_at=None):
-        """value: Metrics -> level (0-1) to show.
+    def __init__(self, name, segments, motion, value=None, live=None, color=None,
+                 caps=(None, None), blink_at=None):
+        """value: Metrics -> level (0-1) to show, read SAMPLE_HZ times a second.
+        live: instead of value, () -> level, read every frame.
+        color: (r, g, b) of the lit keys; None shifts green > red with the level.
         caps: (start key, end key), lit in the bar's color at every level.
         blink_at: level (0-1) at and above which the end cap blinks."""
         self.name = name
         self.segments = segments
         self.rise, self.fall = motion
         self.value = value
+        self.live = live
+        self.color = color
         self.start_cap, self.end_cap = caps
         self.blink_at = blink_at
         self.level = 0.0  # what is displayed, 0-1
@@ -527,7 +706,7 @@ class Meter:
         return [k for k in (self.start_cap, *bar, self.end_cap) if k]
 
     def target(self, m):
-        return clamp(self.value(m))
+        return clamp(self.live() if self.live else self.value(m))
 
     def update(self, target, dt):
         """Glide the displayed level toward target."""
@@ -548,7 +727,7 @@ class Meter:
             self.lit -= 1
 
     def render(self, now):
-        color = severity(self.level)
+        color = self.color or severity(self.level)
         gain = alert_gain(now) if self.alert else 1.0
         on = rgba(color, gain)
         frame = [(key, on if i < self.lit else TRANSPARENT)
@@ -576,6 +755,7 @@ class ActivityLight:
         self.rise, self.fall = IO_MOTION
         self.level = 0.0  # drives the color, 0-1
         self.hold = 0.0   # seconds left to stay lit
+        self.live = None
 
     def keys(self):
         return [self.key]
@@ -614,13 +794,15 @@ class Heartbeat:
         return [(self.key, rgba(severity(load), HEARTBEAT_ALPHA * clamp(beat)))]
 
 
-def make_meters():
-    """Every keyboard meter: the bars, then the I/O keys."""
+def make_meters(mics=None):
+    """Every keyboard meter: the bars, the mic bar, then the I/O keys."""
+    mics = mics or NoMicrophones()
     return [
         Meter("cpu", CPU_SEGMENTS, CPU_MOTION, lambda m: m.cpu / 100.0,
               caps=CPU_CAPS, blink_at=CPU_BLINK_PCT / 100.0),
         Meter("memory", RAM_SEGMENTS, RAM_MOTION, lambda m: m.ram / 100.0),
         Meter("gpu", GPU_SEGMENTS, GPU_MOTION, lambda m: (m.gpu or 0.0) / 100.0),
+        Meter("mic", MIC_SEGMENTS, MIC_MOTION, live=mics.level, color=MIC_COLOR),
         *(ActivityLight(key, field) for key, field in IO_KEYS),
     ]
 
@@ -1021,7 +1203,7 @@ def plan_lights(devices, layout=RGB_LAYOUT):
 
 def shade(level, alert, now):
     """The (r, g, b) a light shows for a level, with the alert pulse if hot."""
-    gain = RGB_BRIGHTNESS * (alert_gain(now) if alert else 1.0)
+    gain = RGB_BRIGHTNESS * (alert_gain(now, TEMP_ALERT_HZ) if alert else 1.0)
     return tuple(round(clamp(c * gain, 0, 255)) for c in severity(level))
 
 
@@ -1093,6 +1275,7 @@ class RgbOutput:
             client.set_custom_mode(index)
 
         levels = dict.fromkeys(METRICS, 0.0)
+        hot_until = dict.fromkeys(METRICS, 0.0)  # pulse until then (TEMP_ALERT_HOLD)
         readings, sent = {}, {}
         start = last = time.monotonic()
         next_read = start + INTRO_SECONDS
@@ -1113,6 +1296,9 @@ class RgbOutput:
             if intro >= INTRO_SECONDS and now >= next_read:
                 readings = self.thermals.read()
                 next_read = now + 1.0 / TEMP_HZ
+                for metric, (level, _) in readings.items():
+                    if level is not None and level >= 1.0:
+                        hot_until[metric] = now + TEMP_ALERT_HOLD
 
             # Start-up sweep, like the keyboard's: every light rises to red and
             # back, and a gradient fills from its hot end, which shows which end
@@ -1128,8 +1314,9 @@ class RgbOutput:
                     shades[metric] = UNKNOWN_COLOR
                 else:
                     levels[metric] = target + (levels[metric] - target) * math.exp(-dt / TEMP_MOTION)
-                    shades[metric] = shade(levels[metric], target >= 1.0, now)
-                    stops.append((levels[metric], target >= 1.0))
+                    hot = now < hot_until[metric]
+                    shades[metric] = shade(levels[metric], hot, now)
+                    stops.append((levels[metric], hot))
             stops.sort(key=lambda stop: stop[0], reverse=True)
 
             for index, assignments in plans.items():
@@ -1151,9 +1338,9 @@ class RgbOutput:
 
 # --- Modes -------------------------------------------------------------------
 
-def run(writer, gpu):
+def run(writer, gpu, mics):
     sampler = Sampler(gpu)
-    meters = make_meters()
+    meters = make_meters(mics)
     ram_meter = next(meter for meter in meters if meter.name == "memory")
     heartbeat = Heartbeat(HEARTBEAT_KEY)
     targets = [0.0] * len(meters)
@@ -1185,7 +1372,7 @@ def run(writer, gpu):
             if intro < INTRO_SECONDS:
                 meter.jump(math.sin(math.pi * intro / INTRO_SECONDS))
             else:
-                meter.update(target, dt)
+                meter.update(meter.live() if meter.live else target, dt)
 
         frame = [kv for meter in meters for kv in meter.render(now)]
         frame += heartbeat.render(dt, cpu_load)
@@ -1257,6 +1444,8 @@ def main():
                         help=f"Pipe animation FIFO (default: {PIPE_PATH})")
     parser.add_argument("--no-rgb", action="store_true",
                         help="leave OpenRGB alone: keyboard only")
+    parser.add_argument("--no-mic", action="store_true",
+                        help="don't listen to the microphones: the mic keys stay dark")
     parser.add_argument("--test", action="store_true",
                         help="light each key in turn and print its name, then exit")
     parser.add_argument("--temps", action="store_true",
@@ -1281,7 +1470,7 @@ def main():
         return
 
     writer = StdoutWriter() if args.dry_run else PipeWriter(args.pipe)
-    gpu, rgb = NoGpuReader(), None
+    gpu, rgb, mics = NoGpuReader(), None, NoMicrophones()
     try:
         if args.test:
             run_key_test(writer)
@@ -1301,12 +1490,15 @@ def main():
                 file=sys.stderr)
             rgb = RgbOutput(thermals)
             rgb.start()
-        run(writer, gpu)
+        if not args.no_mic:
+            mics = Microphones()
+        run(writer, gpu, mics)
     except KeyboardInterrupt:
         pass
     finally:
         if rgb:
             rgb.stop()
+        mics.close()
         gpu.close()
         if not args.once and not args.dry_run and not args.temps:
             cleared = writer.clear()

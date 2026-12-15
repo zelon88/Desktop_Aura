@@ -16,10 +16,13 @@ first and current mode. The first time, it is also cleaned up:
     black backgrounds become transparent, and the Faint white layer that older
     Desktop-Aura versions added is removed.
 
-Every time, the Mic layer goes on the media keys if it isn't there.
+Every time, the media keys (Stop, Prev, Play, Next) go into the Pipe
+animation's key list, for ckb-monitor's microphone bar, and the Mic layer that
+older Desktop-Aura versions put on them is removed: ckb-next's music
+visualizer could only light the top row at full volume, and only for one mic.
 
 After the first time only that is checked, so changes you make in ckb-next
-stay. The layers have fixed IDs, so running this again adds nothing twice.
+stay, and running this again changes nothing.
 
 ckb-next keeps its profiles in memory and writes them back when it quits, so
 close it first (ckb-next --close) and start it again afterwards. setup.sh does
@@ -44,7 +47,8 @@ DEMO_MODES = ("Music", "Breathing", "Trippy")  # ckb-next's Demo profile, beside
 BASE_COLOR = "#121212"  # 7% white
 
 FAINT_GUID = "{4570A972-438C-497E-A33F-F6FC8B83CFE3}"  # removed: it covered the base colors
-MIC_GUID = "{1F3853BA-766A-4B9F-820A-649296E49E94}"
+MIC_GUID = "{1F3853BA-766A-4B9F-820A-649296E49E94}"  # removed: ckb-monitor shows the mics
+PIPE_FIFO = "0"  # the Pipe animation ckb-monitor draws through: /tmp/ckbpipe000
 MVIZ_SCRIPT = ("Music Visualization", "{097D69F0-70B2-48B8-AFE2-25CA1DB0D92C}")
 
 # Every K70 MK2 (US) key with an LED that ckb-next's "select all" picks: the
@@ -65,22 +69,6 @@ ALL_KEYS = [
     "left", "down", "right", "num0", "numdot",
 ]
 MEDIA_KEYS = ["stop", "prev", "play", "next"]
-
-MIC_LAYER = {
-    "Name": "Mic (Music Visualization)",
-    "Keys": MEDIA_KEYS,
-    "script": MVIZ_SCRIPT,
-    "Parameters": {
-        "default_device": "2",          # the default input (microphone)
-        "color": "0:0000c8ff 100:ffb400ff",  # lit keys violet; see-through when quiet
-        "bgcolour": "00000000",
-        "div_fact": "20.000000",        # one row of keys needs more sensitivity than the default 70
-        "norm_f": "7.5", "v_offset": "0", "agc": "1", "singlecol": "0",
-        "trigger": "1", "duration": "1", "stop": "-1", "delay": "0",
-        "kptrigger": "0", "kpmode": "1", "kpdelay": "0", "kpstop": "-1",
-        "kpmodestop": "false", "kprelease": "false",
-    },
-}
 
 
 def encode_guid(guid):
@@ -122,23 +110,6 @@ class Section:
 
     def remove_prefix(self, prefix):
         self.items = [item for item in self.items if item[1] is None or not item[0].startswith(prefix)]
-
-
-def layer_items(prefix, guid, layer):
-    """The settings for one animation, as ckb-next would save them."""
-    base = f"{prefix}{encode_guid(guid)}\\"
-    name, script_guid = layer["script"]
-    values = {
-        "BlendMode": "Normal",
-        "Keys": ", ".join(layer["Keys"]),
-        "Name": layer["Name"],
-        "Opacity": "1",
-        "ScriptGuid": script_guid,
-        "ScriptName": name,
-        "UseRealNames": "true",
-    }
-    values.update({f"Parameters\\{k}": v for k, v in layer["Parameters"].items()})
-    return [(f"{base}{key}", value) for key, value in sorted(values.items())]
 
 
 def find_section(lines, name):
@@ -239,14 +210,22 @@ def patch(text):
 
         prefix = f"{main}Lighting\\Animations\\"
         order = guids(section.get(f"{prefix}List", ""))
-        if MIC_GUID not in order:
-            pipes = [i for i, guid in enumerate(order)
-                     if section.get(f"{prefix}{encode_guid(guid)}\\ScriptName") == "Pipe"]
-            order.insert(pipes[-1] + 1 if pipes else len(order), MIC_GUID)
+        if MIC_GUID in order:
+            name = section.get(f"{prefix}{encode_guid(MIC_GUID)}\\Name", "Mic")
+            order.remove(MIC_GUID)
             section.set(f"{prefix}List", ", ".join(order))
-            for key, value in layer_items(prefix, MIC_GUID, MIC_LAYER):
-                section.set(key, value)
-            changes.append(f"{device}: added {MIC_LAYER['Name']} on {', '.join(MEDIA_KEYS)}")
+            section.remove_prefix(f"{prefix}{encode_guid(MIC_GUID)}\\")
+            changes.append(f"{device}: removed the {name} layer (ckb-monitor shows the mics)")
+        for guid in order:
+            anim = f"{prefix}{encode_guid(guid)}\\"
+            if section.get(f"{anim}ScriptName") != "Pipe" \
+                    or section.get(f"{anim}Parameters\\fifonum") != PIPE_FIFO:
+                continue
+            keys = [k.strip() for k in section.get(f"{anim}Keys", "").split(",") if k.strip()]
+            missing = [k for k in MEDIA_KEYS if k not in keys]
+            if missing:
+                section.set(f"{anim}Keys", ", ".join(keys + missing))
+                changes.append(f"{device}: Pipe animation: added {', '.join(missing)}")
 
     lines[start:end] = section.lines()
     return "\n".join(lines), changes
