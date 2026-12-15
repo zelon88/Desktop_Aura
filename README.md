@@ -48,14 +48,21 @@ value passes the middle of its share of the scale and goes out a little below
 that, so a value sitting on the edge doesn't flicker. Values glide: quick to
 rise, slower to fall.
 
+The I/O keys (Ins … PgDn and the arrows) are single keys, one per signal, like
+a drive's activity light: fully lit while there is activity and for a moment
+after (`IO_HOLD`), dark otherwise. A lit key's color shifts green → red with the
+rate, on a log scale.
+
 | Keys | Shows | Notes |
 |---|---|---|
 | F1 … F12 | CPU usage | each key is 1/12 of all cores together |
 | ~ and Backspace | CPU bookends | always on in the CPU bar's color; Backspace blinks while the CPU is pegged (95%+) |
 | 1 … 0 | memory used | pulses at 90%+ or while the system is swapping |
-| PrtScn, ScrLk, Pause | memory I/O | how fast the kernel hands out memory pages, log scale |
-| Ins, Home, PgUp | NVMe I/O | all NVMe drives, read + write, log scale |
-| Del, End, PgDn | other disk I/O | SATA, USB, SD and virtio disks, read + write, log scale |
+| Ins, Home, PgUp | NVMe drives | read, write, read + write; all NVMe drives together |
+| Del, End, PgDn | other disks | read, write, read + write; SATA, USB, SD and virtio disks |
+| ↑, ↓ | memory paging | page-in (disk to RAM), page-out (RAM to disk) |
+| ← | major page faults | a program had to wait for a page to come from disk |
+| → | page allocations | lit above 256 MiB/s; at idle it only blinks now and then |
 | numpad | GPU usage | fills from the bottom row up |
 | Esc | heartbeat | beats faster and redder with CPU load; freezes if `ckb-monitor` dies |
 | Stop, Prev, Play, Next | microphone | a little spectrum in violet, bass on Stop to treble on Next ([below](#the-microphone-keys)) |

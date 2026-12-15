@@ -11,19 +11,24 @@ Keyboard meters
   the scale and goes out a little below it, so a value sitting on the edge
   doesn't flicker. Values glide (quick to rise, slower to fall).
 
+  The I/O keys (Ins ... PgDn and the arrows) are single keys, one per signal,
+  like a drive's activity light: fully lit while there is activity and for
+  IO_HOLD seconds after, dark otherwise. A lit key's color shifts green > red
+  with the rate, on a log scale (IO_SCALE).
+
   F1 ... F12            CPU usage          one key per 1/12 of all cores
   ~ and Backspace       CPU bookends       always on in the CPU bar's color;
                                            Backspace blinks while the CPU is pegged
   1 ... 0               memory used        pulses at 90%+ or while swapping
-  PrtScn ScrLk Pause    memory I/O         page allocation rate, log scale
-  Ins Home PgUp         NVMe I/O           all NVMe drives, read + write, log scale
-  Del End PgDn          other disk I/O     SATA, USB, SD and virtio disks, log scale
+  Ins Home PgUp         NVMe drives        read, write, read + write (all NVMe drives)
+  Del End PgDn          other disks        read, write, read + write (SATA, USB, SD, virtio)
+  Up / Down             memory paging      page-in (disk to RAM) / page-out (RAM to disk)
+  Left                  major page faults  a program had to wait for a page from disk
+  Right                 page allocations   lit above 256 MiB/s; at idle, a rare blink
   numpad                GPU usage          fills from the bottom row up
   Esc                   heartbeat          beats faster and redder with CPU load,
                                            and freezes if the script dies
 
-  A log-scale meter fills at the *_FULL rate below, so small activity already
-  lights its first key.
   On start every meter sweeps up and back down once, a quick check that all the
   keys light. --test lights each key in turn and prints its name.
 
@@ -91,9 +96,11 @@ CPU_SEGMENTS = [[f"f{i}"] for i in range(1, 13)]
 CPU_CAPS = ("grave", "bspace")  # (always on, always on + blinks when pegged)
 CPU_BLINK_PCT = 95.0            # "pegged": a fully loaded machine rarely reads 100.0
 RAM_SEGMENTS = [[key] for key in "1234567890"]
-MEM_IO_SEGMENTS = [["prtscn"], ["scroll"], ["pause"]]
-NVME_SEGMENTS = [["ins"], ["home"], ["pgup"]]
-DISK_SEGMENTS = [["del"], ["end"], ["pgdn"]]
+IO_KEYS = [  # (key, what it shows: a Metrics field); one activity light each
+    ("ins", "nvme_read"), ("home", "nvme_write"), ("pgup", "nvme_io"),
+    ("del", "disk_read"), ("end", "disk_write"), ("pgdn", "disk_io"),
+    ("up", "page_in"), ("down", "page_out"), ("left", "major_faults"), ("right", "mem_alloc"),
+]
 GPU_SEGMENTS = [  # numpad rows, bottom to top; tall keys light with their lower row
     ["num0", "numdot", "numenter"],
     ["num1", "num2", "num3"],
@@ -116,9 +123,19 @@ TEST_COLOR = (0, 255, 0)
 
 # --- Scale -------------------------------------------------------------------
 
-MEM_IO_KNEE, MEM_IO_FULL = 64.0, 4096.0  # MiB/s; idle desktops allocate ~50-150
-NVME_KNEE, NVME_FULL = 1.0, 7000.0       # MiB/s; one 980 PRO reads ~7000
-DISK_KNEE, DISK_FULL = 1.0, 1000.0       # MiB/s; RAID array high end, USB disks ~120
+# I/O keys: (lit above, knee, full) in the field's unit. A key is lit while its
+# rate is above the first number (0: any activity at all). Its color follows
+# the rate on a log scale: roughly linear below knee, red at full.
+NVME_SCALE = (0.0, 1.0, 7000.0)  # MiB/s; one 980 PRO reads ~7000
+DISK_SCALE = (0.0, 1.0, 1000.0)  # MiB/s; RAID array high end, USB disks ~120
+IO_SCALE = {
+    "nvme_read": NVME_SCALE, "nvme_write": NVME_SCALE, "nvme_io": NVME_SCALE,
+    "disk_read": DISK_SCALE, "disk_write": DISK_SCALE, "disk_io": DISK_SCALE,
+    "page_in": (0.0, 1.0, 2000.0),         # MiB/s
+    "page_out": (0.0, 1.0, 2000.0),        # MiB/s
+    "major_faults": (0.0, 10.0, 5000.0),   # per second
+    "mem_alloc": (256.0, 1024.0, 4096.0),  # MiB/s; idle here: median ~25, peaks ~300
+}
 RAM_ALERT_PCT = 90.0
 SWAP_ALERT_SECONDS = 3.0  # keep the RAM alert this long after the last swapping
 
@@ -127,8 +144,9 @@ SWAP_ALERT_SECONDS = 3.0  # keep the RAM alert this long after the last swapping
 # (rise, fall) time constants in seconds
 CPU_MOTION = (0.12, 0.45)
 RAM_MOTION = (0.3, 0.6)
-IO_MOTION = (0.05, 0.7)
+IO_MOTION = (0.05, 0.7)  # an I/O key's color
 GPU_MOTION = (0.15, 0.5)
+IO_HOLD = 0.3  # seconds an I/O key stays lit after its activity stops
 
 # A key comes on this share of a key past the middle of its step, and goes out
 # the same share below it.
@@ -285,33 +303,39 @@ def read_ram_percent():
 
 
 def read_vmstat():
-    """Return cumulative (pages allocated, pages swapped in + out)."""
-    allocated = swapped = 0
+    """Return cumulative counters: pgalloc (pages allocated, all zones),
+    pgpgin / pgpgout (KiB read from / written to disk), pgmajfault (major
+    faults) and swapped (pages swapped in + out)."""
+    counts = dict.fromkeys(("pgalloc", "pgpgin", "pgpgout", "pgmajfault", "swapped"), 0)
     with open("/proc/vmstat") as f:
         for line in f:
             name, value = line.split()
             if name.startswith("pgalloc_"):
-                allocated += int(value)
+                counts["pgalloc"] += int(value)
             elif name in ("pswpin", "pswpout"):
-                swapped += int(value)
-    return allocated, swapped
+                counts["swapped"] += int(value)
+            elif name in counts:
+                counts[name] = int(value)
+    return counts
 
 
 def read_diskstats():
-    """Return cumulative bytes read + written: (NVMe, other disks)."""
-    nvme = other = 0
+    """Return cumulative bytes: (NVMe read, NVMe written, other read, other written)."""
+    totals = [0, 0, 0, 0]
     with open("/proc/diskstats") as f:
         for line in f:
             parts = line.split()
             if len(parts) < 14:
                 continue
-            moved = (int(parts[5]) + int(parts[9])) * SECTOR_BYTES
             if NVME_RE.fullmatch(parts[2]):
-                nvme += moved
+                first = 0
             elif OTHER_DISK_RE.fullmatch(parts[2]):
-                other += moved
-            # partitions, dm-*, md*, loop*, zram*: already counted via their disk
-    return nvme, other
+                first = 2
+            else:  # partitions, dm-*, md*, loop*, zram*: already counted via their disk
+                continue
+            totals[first] += int(parts[5]) * SECTOR_BYTES
+            totals[first + 1] += int(parts[9]) * SECTOR_BYTES
+    return tuple(totals)
 
 
 # --- GPU readers: read() is busy %, temp() is °C; None if unknown -----------
@@ -427,13 +451,20 @@ def open_gpu_reader():
 
 @dataclass
 class Metrics:
-    cpu: float          # % busy
-    ram: float          # % used
-    mem_io: float       # MiB/s of pages allocated
-    nvme_io: float      # MiB/s read + written
-    disk_io: float      # MiB/s read + written
-    swapping: bool      # pages swapped in or out since the last sample
-    gpu: float | None   # % busy, None if unknown
+    cpu: float           # % busy
+    ram: float           # % used
+    nvme_read: float     # MiB/s, all NVMe drives
+    nvme_write: float    # MiB/s
+    nvme_io: float       # MiB/s read + written
+    disk_read: float     # MiB/s, all other disks
+    disk_write: float    # MiB/s
+    disk_io: float       # MiB/s read + written
+    page_in: float       # MiB/s read from disk into memory
+    page_out: float      # MiB/s written from memory to disk
+    major_faults: float  # per second
+    mem_alloc: float     # MiB/s of pages allocated
+    swapping: bool       # pages swapped in or out since the last sample
+    gpu: float | None    # % busy, None if unknown
 
 
 class Sampler:
@@ -449,14 +480,25 @@ class Sampler:
         self.prev = (now, cpu, vm, disk)
         dt = max(now - then, 1e-3)
 
+        def per_second(new, old):
+            return max(0, new - old) / dt
+
+        def vm_rate(name):
+            return per_second(vm[name], prev_vm[name])
+
+        nvme_r, nvme_w, disk_r, disk_w = (
+            per_second(new, old) / MIB for new, old in zip(disk, prev_disk))
         idle, total = cpu[0] - prev_cpu[0], cpu[1] - prev_cpu[1]
         return Metrics(
             cpu=clamp((1.0 - idle / total) * 100.0, 0.0, 100.0) if total > 0 else 0.0,
             ram=read_ram_percent(),
-            mem_io=max(0, vm[0] - prev_vm[0]) * PAGE_BYTES / MIB / dt,
-            nvme_io=max(0, disk[0] - prev_disk[0]) / MIB / dt,
-            disk_io=max(0, disk[1] - prev_disk[1]) / MIB / dt,
-            swapping=vm[1] > prev_vm[1],
+            nvme_read=nvme_r, nvme_write=nvme_w, nvme_io=nvme_r + nvme_w,
+            disk_read=disk_r, disk_write=disk_w, disk_io=disk_r + disk_w,
+            page_in=vm_rate("pgpgin") / 1024,  # KiB/s to MiB/s
+            page_out=vm_rate("pgpgout") / 1024,
+            major_faults=vm_rate("pgmajfault"),
+            mem_alloc=vm_rate("pgalloc") * PAGE_BYTES / MIB,
+            swapping=vm["swapped"] > prev_vm["swapped"],
             gpu=self.gpu.read(),
         )
 
@@ -464,12 +506,16 @@ class Sampler:
 # --- Display -----------------------------------------------------------------
 
 class Meter:
-    def __init__(self, name, segments, motion, caps=(None, None), blink_at=None):
-        """caps: (start key, end key), lit in the bar's color at every level.
+    """A bar of whole keys."""
+
+    def __init__(self, name, segments, motion, value, caps=(None, None), blink_at=None):
+        """value: Metrics -> level (0-1) to show.
+        caps: (start key, end key), lit in the bar's color at every level.
         blink_at: level (0-1) at and above which the end cap blinks."""
         self.name = name
         self.segments = segments
         self.rise, self.fall = motion
+        self.value = value
         self.start_cap, self.end_cap = caps
         self.blink_at = blink_at
         self.level = 0.0  # what is displayed, 0-1
@@ -479,6 +525,9 @@ class Meter:
     def keys(self):
         bar = [key for segment in self.segments for key in segment]
         return [k for k in (self.start_cap, *bar, self.end_cap) if k]
+
+    def target(self, m):
+        return clamp(self.value(m))
 
     def update(self, target, dt):
         """Glide the displayed level toward target."""
@@ -513,6 +562,41 @@ class Meter:
         return frame
 
 
+class ActivityLight:
+    """One key, like a drive's activity light: fully lit while its rate is above
+    its threshold and for IO_HOLD seconds after, otherwise dark. Its color shows
+    the rate."""
+
+    def __init__(self, key, field):
+        self.name = field
+        self.key = key
+        self.field = field
+        threshold, self.knee, self.full = IO_SCALE[field]
+        self.on_level = log_level(threshold, self.knee, self.full)
+        self.rise, self.fall = IO_MOTION
+        self.level = 0.0  # drives the color, 0-1
+        self.hold = 0.0   # seconds left to stay lit
+
+    def keys(self):
+        return [self.key]
+
+    def target(self, m):
+        return log_level(getattr(m, self.field), self.knee, self.full)
+
+    def update(self, target, dt):
+        """Glide the color toward target; stay lit while target is above the threshold."""
+        self.hold = IO_HOLD if target > self.on_level else max(0.0, self.hold - dt)
+        tau = self.rise if target > self.level else self.fall
+        self.level = target + (self.level - target) * math.exp(-dt / tau)
+
+    def jump(self, level):
+        self.level = level
+        self.hold = IO_HOLD if level > self.on_level else 0.0
+
+    def render(self, _now):
+        return [(self.key, rgba(severity(self.level)) if self.hold > 0 else TRANSPARENT)]
+
+
 class Heartbeat:
     """A lub-dub on one key. Faster and redder as CPU load rises."""
 
@@ -531,25 +615,13 @@ class Heartbeat:
 
 
 def make_meters():
+    """Every keyboard meter: the bars, then the I/O keys."""
     return [
-        Meter("cpu", CPU_SEGMENTS, CPU_MOTION, caps=CPU_CAPS, blink_at=CPU_BLINK_PCT / 100.0),
-        Meter("memory", RAM_SEGMENTS, RAM_MOTION),
-        Meter("memory io", MEM_IO_SEGMENTS, IO_MOTION),
-        Meter("nvme io", NVME_SEGMENTS, IO_MOTION),
-        Meter("disk io", DISK_SEGMENTS, IO_MOTION),
-        Meter("gpu", GPU_SEGMENTS, GPU_MOTION),
-    ]
-
-
-def target_levels(m):
-    """Levels (0-1) for make_meters()' meters, in the same order."""
-    return [
-        m.cpu / 100.0,
-        m.ram / 100.0,
-        log_level(m.mem_io, MEM_IO_KNEE, MEM_IO_FULL),
-        log_level(m.nvme_io, NVME_KNEE, NVME_FULL),
-        log_level(m.disk_io, DISK_KNEE, DISK_FULL),
-        (m.gpu or 0.0) / 100.0,
+        Meter("cpu", CPU_SEGMENTS, CPU_MOTION, lambda m: m.cpu / 100.0,
+              caps=CPU_CAPS, blink_at=CPU_BLINK_PCT / 100.0),
+        Meter("memory", RAM_SEGMENTS, RAM_MOTION, lambda m: m.ram / 100.0),
+        Meter("gpu", GPU_SEGMENTS, GPU_MOTION, lambda m: (m.gpu or 0.0) / 100.0),
+        *(ActivityLight(key, field) for key, field in IO_KEYS),
     ]
 
 
@@ -1082,7 +1154,7 @@ class RgbOutput:
 def run(writer, gpu):
     sampler = Sampler(gpu)
     meters = make_meters()
-    ram_meter = meters[1]
+    ram_meter = next(meter for meter in meters if meter.name == "memory")
     heartbeat = Heartbeat(HEARTBEAT_KEY)
     targets = [0.0] * len(meters)
     cpu_load = 0.0
@@ -1102,7 +1174,7 @@ def run(writer, gpu):
         if now >= next_sample:
             next_sample = max(next_sample + 1.0 / SAMPLE_HZ, now)
             m = sampler.sample()
-            targets = target_levels(m)
+            targets = [meter.target(m) for meter in meters]
             cpu_load = m.cpu / 100.0
             if m.swapping:
                 swap_alert_until = now + SWAP_ALERT_SECONDS
@@ -1124,8 +1196,9 @@ def run_once(writer, gpu):
     sampler = Sampler(gpu)
     time.sleep(1.0 / SAMPLE_HZ)
     meters = make_meters()
-    for meter, level in zip(meters, target_levels(sampler.sample())):
-        meter.jump(level)
+    m = sampler.sample()
+    for meter in meters:
+        meter.jump(meter.target(m))
     now = time.monotonic()
     writer.send(format_frame([kv for meter in meters for kv in meter.render(now)]))
 
@@ -1137,7 +1210,7 @@ def run_key_test(writer):
     print("Lighting each key in turn. Any key that stays dark isn't in the Pipe "
           "animation's key list, or is covered by an animation listed below Pipe.")
     for name, key in keys:
-        print(f"  {name:<10} {key}", flush=True)
+        print(f"  {name:<12} {key}", flush=True)
         writer.send(format_frame(
             [(other, rgba(TEST_COLOR) if other == key else TRANSPARENT) for _, other in keys]))
         time.sleep(KEY_TEST_STEP)
