@@ -11,6 +11,7 @@
 #define COMPAT_H
 
 #include <linux/version.h>
+#include <linux/device.h>
 
 #ifndef clamp_val
 #define clamp_val SENSORS_LIMIT
@@ -94,6 +95,17 @@ static int __maybe_unused it87_resume(struct device *dev);
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0)
 #define class_create(name) class_create(THIS_MODULE, name)
 #endif
+
+/*
+ * device_is_bound() isn't exported to modules on every kernel (6.8 doesn't),
+ * so use a stand-in everywhere. it87 only asks it while suspending, when a
+ * device with a driver attached is bound.
+ */
+static inline bool it87_device_is_bound(struct device *dev)
+{
+	return dev && dev->driver;
+}
+#define device_is_bound(dev) it87_device_is_bound(dev)
 
 /*
  * devm_kzalloc_obj was added in 7.0
