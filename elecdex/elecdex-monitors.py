@@ -46,8 +46,8 @@ import time
 # the profile is made: after that, each window keeps the layout you pick in it.
 SCREENS = [
     (1, "elecdex-left", "earth"),
-    (2, "elecdex", None),  # elecdex's own profile, as it is
-    (3, "elecdex-right", "network"),
+    (2, "elecdex-right", "network"),  # its name dates from three monitors
+    (3, "elecdex", None),  # elecdex's own profile, as it is
     (4, "elecdex-4", "cockpit"),
     (5, "elecdex-5", "cloud"),
 ]
