@@ -17,6 +17,8 @@ a folder of its own, and what you change in one window stays in that window.
   A profile that is already open is left alone, and so is a monitor that isn't
   connected (elecdex would put that window on the primary monitor, over the
   one already there).
+  The windows start from the left, STAGGER_SECONDS apart, so their start-up
+  sounds cascade across the monitors.
 
 Nothing restarts on its own: close a window and it stays closed until the next
 login, or until you run this again.
@@ -46,6 +48,8 @@ SCREENS = [
     (1, "elecdex-left", "earth"),
     (2, "elecdex", None),  # elecdex's own profile, as it is
     (3, "elecdex-right", "network"),
+    (4, "elecdex-4", "cockpit"),
+    (5, "elecdex-5", "cloud"),
 ]
 
 ELECDEX = "/opt/elecdex/elecdex"
@@ -64,6 +68,9 @@ SEED_SETTINGS = [
 ]
 SETTLE_SECONDS = 2.0  # --login: the monitors must hold still this long
 SETTLE_MAX = 20.0     # but no longer than this
+# Seconds from one window's start to the next, from the left, so their start-up
+# sounds cascade across the monitors instead of all playing at once.
+STAGGER_SECONDS = 0.25
 
 MONITOR_RE = re.compile(r"^\s*\d+:\s+\S+\s+(\d+)/\d+x(\d+)/\d+\+(-?\d+)\+(-?\d+)\s+(\S+)\s*$")
 
@@ -200,6 +207,7 @@ def open_all(screens_found):
         screens = [(None, OWN_PROFILE, None)]
     elif screens_found is None:
         print("Couldn't list the monitors (xrandr): opening every profile in SCREENS.")
+    last_start = None
     for monitor, profile, layout in screens:
         where = "primary monitor" if monitor is None else f"monitor {monitor}"
         if screens_found is not None and monitor is not None:
@@ -212,8 +220,11 @@ def open_all(screens_found):
             continue
         if profile != OWN_PROFILE and not os.path.isdir(profile_dir(profile)):
             print(f"{where}: new profile {profile_dir(profile)}, {make_profile(profile, layout)}")
+        if last_start is not None:
+            time.sleep(max(0.0, last_start + STAGGER_SECONDS - time.monotonic()))
+        last_start = time.monotonic()
         launch(monitor, profile)
-        print(f"{where}: opened {profile}")
+        print(f"{where}: opened {profile}", flush=True)
 
 
 def list_all(screens_found):

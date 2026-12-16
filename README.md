@@ -261,20 +261,25 @@ layouts, the current layout) lives in a folder of its own. So
 | 1 | `~/.config/elecdex-left` | the *earth* layout |
 | 2 | `~/.config/elecdex`, elecdex's own | whatever it was on |
 | 3 | `~/.config/elecdex-right` | the *network* layout |
+| 4 | `~/.config/elecdex-4` | the *cockpit* layout |
+| 5 | `~/.config/elecdex-5` | the *cloud* layout |
+
+The windows open from the left, a quarter of a second apart
+(`STAGGER_SECONDS`), so their start-up sounds cascade across the monitors.
 
 - **Separate windows:** pick a layout or theme in one window and the others
-  don't change. Opening elecdex from the menu brings up the middle one.
+  don't change. Opening elecdex from the menu brings up the one on monitor 2.
 - **New profiles** start as a copy of elecdex's own settings, theme and saved
   layouts. Sign-ins and API keys aren't copied: enter them again in the window
   that needs them. The GitHub, AWS and earthquake notifications are off in the
-  copies, so each alert pops up once, not three times.
+  copies, so each alert pops up once, not once per window.
 - **Which monitor gets what:** monitors are counted from the left, the way
   elecdex's own `--monitor=N` counts them. Edit `SCREENS` in
   `elecdex/elecdex-monitors.py` and run `./setup.sh --user`. The layout only
   matters when a profile is first made. To start a profile over, close its
   window, delete its folder and run `~/.config/elecdex-monitors.py`.
 - **Missing monitors** are skipped. Otherwise elecdex would put that window on
-  top of the middle one.
+  top of the one on the primary monitor.
 - `~/.config/elecdex-monitors.py --list` shows the monitors and which profiles
   are open.
 - In a Wayland session elecdex can't choose a monitor, so only its own profile
