@@ -6,8 +6,10 @@ elecdex runs one copy per profile folder, and everything it keeps (settings,
 theme, saved layouts, the live layout) is in that folder. So each monitor gets
 a folder of its own, and what you change in one window stays in that window.
 
-  SCREENS below says which monitor opens which profile. Monitors are counted
-  from the left, from 1, the way elecdex's own --monitor=N counts them.
+  SCREENS says which monitor opens which profile. Monitors are counted from
+  the left, from 1, the way elecdex's own --monitor=N counts them. The one
+  below fits any machine with up to five monitors; a machine's own is in its
+  settings (below).
   The profile "elecdex" is elecdex's own (~/.config/elecdex), the one its menu
   entry opens.
   A profile that doesn't exist yet is made from its saved copy (see --save
@@ -22,9 +24,16 @@ a folder of its own, and what you change in one window stays in that window.
   sounds cascade across the monitors.
 
 --save copies each profile's settings, saved layouts and current layout into
-its saved copy, in the Desktop-Aura repo's elecdex/profiles (SAVED). Your home
-folder is written there as @HOME@ and filled back in when a profile is made
-from it. Sign-ins and API keys aren't in these files.
+its saved copy, in the machine's folder in the Desktop-Aura repo:
+machines/<name>/elecdex/profiles (SAVED). Your home folder is written there as
+@HOME@ and filled back in when a profile is made from it. Sign-ins and API
+keys aren't in these files.
+
+A machine's own settings (SCREENS, STAGGER_SECONDS, ...) are in its folder in
+the repo, as machines/<name>/elecdex-monitors.settings.py. setup.sh installs
+that file next to this script, as elecdex-monitors.settings.py, and fills in
+SAVED. The settings file is Python: NAME = value lines that replace the
+constants of the same name.
 
 Nothing restarts on its own: close a window and it stays closed until the next
 login, or until you run this again.
@@ -36,6 +45,8 @@ Usage
   elecdex-monitors.py --list    print the monitors and what opens on each
   elecdex-monitors.py --save    save each profile's settings and layouts in
                                 its saved copy
+  --settings FILE               read the machine's settings from FILE
+  --saved DIR                   keep the saved copies in DIR
 """
 
 import argparse
@@ -53,9 +64,9 @@ import time
 # dev, media, desk, ai, cockpit, retro, cloud, blank). It only matters when
 # the profile is made: after that, each window keeps the layout you pick in it.
 SCREENS = [
-    (1, "elecdex-left", "earth"),
-    (2, "elecdex-right", "network"),  # its name dates from three monitors
-    (3, "elecdex", None),  # elecdex's own profile, as it is
+    (1, "elecdex", None),  # elecdex's own profile, as it is
+    (2, "elecdex-2", "network"),
+    (3, "elecdex-3", "earth"),
     (4, "elecdex-4", "cockpit"),
     (5, "elecdex-5", "cloud"),
 ]
@@ -64,12 +75,12 @@ ELECDEX = "/opt/elecdex/elecdex"
 OWN_PROFILE = "elecdex"
 CONFIG = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
 HOME = os.path.expanduser("~")
-# The saved copies, one folder per profile: the repo's elecdex/profiles.
-# setup.sh fills in its path as it installs this file; run from the repo,
-# this is the profiles folder next to it.
+# The saved copies, one folder per profile: the machine's elecdex/profiles in
+# the repo. setup.sh fills in its path as it installs this file; the copy in the
+# repo has none (None) unless it is given --saved DIR.
 SAVED = "@SAVED@"
 if SAVED.startswith("@"):
-    SAVED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "profiles")
+    SAVED = None
 SAVED_FILES = ("settings.json", "layouts.json", "layout.json")
 HOME_MARK = "@HOME@"  # your home folder, in the saved copies
 # What a new profile copies from elecdex's own. Caches, chats, sign-ins and
@@ -90,6 +101,49 @@ SETTLE_MAX = 20.0     # but no longer than this
 STAGGER_SECONDS = 0.25
 
 MONITOR_RE = re.compile(r"^\s*\d+:\s+\S+\s+(\d+)/\d+x(\d+)/\d+\+(-?\d+)\+(-?\d+)\s+(\S+)\s*$")
+
+
+# --- This machine's settings -------------------------------------------------
+# Applied here, before any code below is defined, so everything sees them.
+
+def settings_file():
+    """(path, given): --settings FILE from the command line, else the file next to this script."""
+    args = sys.argv[1:]
+    for i, arg in enumerate(args):
+        if arg == "--settings" and i + 1 < len(args):
+            return args[i + 1], True
+        if arg.startswith("--settings="):
+            return arg.partition("=")[2], True
+    return os.path.splitext(os.path.abspath(__file__))[0] + ".settings.py", False
+
+
+def load_settings(path, given):
+    """Replace the constants above with the ones path sets. Returns path, or None if it doesn't exist."""
+    defaults = {name: value for name, value in globals().items() if name.isupper()}
+    try:
+        with open(path, encoding="utf-8") as f:
+            code = compile(f.read(), path, "exec")
+    except FileNotFoundError:
+        if given:
+            sys.exit(f"elecdex-monitors: no settings file at {path}")
+        return None
+    except (OSError, SyntaxError, ValueError) as e:
+        sys.exit(f"elecdex-monitors: can't read the settings in {path}: {e}")
+    settings = dict(defaults)
+    try:
+        exec(code, settings)
+    except Exception as e:
+        sys.exit(f"elecdex-monitors: the settings in {path} failed: {type(e).__name__}: {e}")
+    for name, value in settings.items():
+        if name in defaults:
+            globals()[name] = value
+        elif name.isupper():
+            print(f"elecdex-monitors: {path} sets {name}, which isn't a setting: ignored",
+                  file=sys.stderr)
+    return path
+
+
+SETTINGS_FILE = load_settings(*settings_file())
 
 
 def wayland():
@@ -168,7 +222,8 @@ def saved_dir(profile):
 
 
 def has_saved(profile):
-    return any(os.path.isfile(os.path.join(saved_dir(profile), name)) for name in SAVED_FILES)
+    return SAVED is not None and any(os.path.isfile(os.path.join(saved_dir(profile), name))
+                                     for name in SAVED_FILES)
 
 
 def swap_home(node, old, new):
@@ -367,13 +422,19 @@ def list_all(screens_found):
         else:
             state = f"not made yet; starts on {layout}" if layout else "not made yet"
         print(f"  {number}  {screen:<20} {profile} ({state})  {profile_dir(profile)}")
-    saved = [profile for _, profile, _ in SCREENS if has_saved(profile)]
-    print(f"Saved copies in {SAVED}: {', '.join(saved) if saved else 'none yet (--save makes them)'}")
+    if SAVED is None:
+        print("Saved copies: none (no folder for them: setup.sh fills it in, or give --saved DIR)")
+    else:
+        saved = [profile for _, profile, _ in SCREENS if has_saved(profile)]
+        print(f"Saved copies in {SAVED}: "
+              f"{', '.join(saved) if saved else 'none yet (--save makes them)'}")
+    print(f"Settings: {SETTINGS_FILE or 'the defaults (no settings file)'}")
     if wayland():
         print("This is a Wayland session: elecdex opens only on the primary monitor here.")
 
 
 def main():
+    global SAVED
     parser = argparse.ArgumentParser(
         description="Open elecdex on every monitor, each with a profile of its own.")
     parser.add_argument("--login", action="store_true",
@@ -381,9 +442,18 @@ def main():
     parser.add_argument("--list", action="store_true",
                         help="print the monitors and what opens on each, then exit")
     parser.add_argument("--save", action="store_true",
-                        help=f"save each profile's settings and layouts in {SAVED}, then exit")
+                        help="save each profile's settings and layouts in its saved copy, then exit")
+    parser.add_argument("--settings", metavar="FILE",
+                        help="the machine's settings (default: elecdex-monitors.settings.py "
+                             "next to this script)")
+    parser.add_argument("--saved", metavar="DIR",
+                        help=f"the folder of saved copies (default: {SAVED or 'none'})")
     args = parser.parse_args()
+    if args.saved:
+        SAVED = os.path.abspath(args.saved)
     if args.save:
+        if SAVED is None:
+            sys.exit("elecdex-monitors: no folder for the saved copies: give --saved DIR")
         sys.exit(0 if save_all() else 1)
     if args.list:
         list_all(monitors())

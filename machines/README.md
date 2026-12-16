@@ -1,0 +1,52 @@
+# Machines
+
+Everything outside this folder is the same on every machine. Each folder here
+holds what belongs to one machine: the lights it has, its sensors and
+temperature scales, which monitor opens which elecdex window, and the profiles
+saved from it. A fork keeps its own machines here, next to the others.
+
+| In a machine's folder | What it is | How it is used |
+|---|---|---|
+| `machine.conf` | what `setup.sh` installs on this machine besides the rest: the it87 sensor driver (`IT87=yes`), and any more apt packages (`EXTRA_PACKAGES`) | read by `setup.sh` |
+| `ckb-monitor.settings.py` | the case lights (`RGB_LAYOUT`), temperature scales (`TEMP_SCALE`), sensors picked by hand (`SENSOR_OVERRIDES`), and any other `ckb-monitor.py` constant | installed as `~/.config/ckb-monitor.settings.py` |
+| `elecdex-monitors.settings.py` | which monitor opens which elecdex profile (`SCREENS`), and any other `elecdex-monitors.py` constant | installed as `~/.config/elecdex-monitors.settings.py` |
+| `ckb-next/ckb-next.conf` | the saved ckb-next profile | installed if you have none, or with `--profile` |
+| `openrgb/OpenRGB.json`, `openrgb/Configuration.json` | the saved OpenRGB settings and zone layout | installed if you have none, or with `--profile` |
+| `elecdex/profiles/<profile>/` | each monitor's saved elecdex settings and layouts | a missing elecdex profile is made from its saved copy |
+| `README.md` | notes on the machine, if you want them | read by people |
+
+The two settings files are Python: `NAME = value` lines that replace the
+constant of the same name at the top of the script. They run with the
+script's own values already set, so a line can build on them
+(`TEMP_SCALE = {**TEMP_SCALE, "cpu": (40.0, 80.0)}`). An `UPPER_CASE` name the
+script doesn't have is reported and ignored; a file that doesn't run stops
+the script with the error.
+
+## Which folder a computer uses
+
+`setup.sh` uses the folder named after the computer (its hostname), unless
+`--machine NAME` picked another. It remembers that choice in `.machine` at
+the top of the repo, which isn't committed, so each clone keeps its own.
+`./setup.sh --machine <hostname>` goes back to the computer's own folder.
+
+## A new machine
+
+1. Clone the repo and run `./setup.sh`. With no folder for this computer, it
+   makes `machines/<hostname>` as a copy of `template/` and carries on with
+   the defaults: no case lighting, no it87 driver, elecdex's own profile on
+   monitor 1 and new ones on monitors 2 to 5.
+2. Fill in the settings. `~/.config/ckb-monitor.py --rgb-list` lists the
+   lights OpenRGB has, `--temps` the sensors, and
+   `~/.config/elecdex-monitors.py --list` the monitors. `PuterVIIII/` is a
+   filled-in example. Run `./setup.sh --user` after each change.
+3. Once ckb-next, OpenRGB and elecdex look right, `./setup.sh --save-profile`
+   copies their profiles into the folder.
+4. Commit the folder.
+
+## What is public
+
+Whatever is in a machine's folder is visible to anyone who can see the repo:
+the keyboard's serial number (`ckb-next.conf` is keyed by it), the motherboard
+controller's serial and USB location (`openrgb/Configuration.json`), the web
+pages in the elecdex layouts, and the computer's name. Sign-ins and API keys
+aren't saved, and your home folder is written as `@HOME@`.

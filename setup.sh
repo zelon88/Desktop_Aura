@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # Desktop-Aura setup: installs ckb-next (built from source), OpenRGB, elecdex,
-# the it87 sensor driver (DKMS) and ckb-monitor (keyboard meters and
-# temperature-colored case lighting), sets
-# up the Desktop-Aura profiles in ckb-next and OpenRGB, and makes everything
-# start at boot or login.
+# the it87 sensor driver (DKMS, where the machine wants it) and ckb-monitor
+# (keyboard meters and temperature-colored case lighting), sets up the
+# Desktop-Aura profiles in ckb-next and OpenRGB, and makes everything start at
+# boot or login.
+# Everything outside machines/ is the same on every machine. What belongs to one
+# machine (its lights, sensors, monitors and saved profiles) is in its folder,
+# machines/<name>, named after the computer unless --machine says otherwise. A
+# new machine's folder starts as a copy of machines/template.
 # Safe to rerun: finished steps are skipped, and sudo is only used when a
 # system-wide change is actually needed. See README.md.
 set -euo pipefail
@@ -31,6 +35,7 @@ CONFIG="$HOME/.config"
 # ckb-next and OpenRGB keep their files under $XDG_CONFIG_HOME when it is set.
 APP_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}"
 MONITOR="$CONFIG/ckb-monitor.py"
+MONITOR_SETTINGS="$CONFIG/ckb-monitor.settings.py"
 SERVICE="Desktop-Aura.service"
 CKB_CONF="$APP_CONFIG/ckb-next/ckb-next.conf"
 CKB_AUTOSTART="$CONFIG/autostart/ckb-next.autostart.desktop"
@@ -40,7 +45,7 @@ OPENRGB_PROFILE="Desktop-Aura"
 OPENRGB_PROFILE_COLOR="181818"  # dim gray, ckb-monitor's "no reading" color
 OPENRGB_AUTOSTART="$CONFIG/autostart/desktop-aura-openrgb.desktop"
 ELECDEX_LAUNCHER="$CONFIG/elecdex-monitors.py"
-ELECDEX_SAVED="$REPO/elecdex/profiles"  # each monitor's elecdex settings and layouts
+ELECDEX_SETTINGS="$CONFIG/elecdex-monitors.settings.py"
 ELECDEX_AUTOSTART="$CONFIG/autostart/elecdex.desktop"
 DAEMON_DROPIN="/etc/systemd/system/ckb-next-daemon.service.d/desktop-aura.conf"
 
@@ -50,17 +55,33 @@ IT87_VERSION="v2.0-28-g894c410-aura1"
 IT87_MODULES_LOAD="/etc/modules-load.d/it87.conf"
 IT87_SENSORS_D="/etc/sensors.d/gigabyte-it87.conf"
 
-# ckb-next's build dependencies on Ubuntu 24.04, plus what this script uses
+# ckb-next's build dependencies on Ubuntu 24.04, plus what this script uses,
+# and pulseaudio-utils: elecdex runs its pactl and parec for sound.
 PACKAGES=(build-essential cmake git pkg-config curl python3 dkms lm-sensors
           libudev-dev qtbase5-dev zlib1g-dev libpulse-dev libquazip5-dev
           libqt5x11extras5-dev libxcb-screensaver0-dev libxcb-ewmh-dev libxcb1-dev
-          qttools5-dev libdbusmenu-qt5-dev)
+          qttools5-dev libdbusmenu-qt5-dev pulseaudio-utils)
+
+# One folder per machine. pick_machine sets MACHINE, MACHINE_DIR and
+# ELECDEX_SAVED (each monitor's saved elecdex settings and layouts).
+MACHINES="$REPO/machines"
+MACHINE_TEMPLATE="$MACHINES/template"
+# The folder this computer uses when --machine picked one not named after it.
+# Not in git: each clone remembers its own.
+MACHINE_CHOICE="$REPO/.machine"
+MACHINE_ARG=""
+MACHINE=""
+MACHINE_DIR=""
+ELECDEX_SAVED=""
+# Set by the machine's machine.conf; these apply without one.
+IT87=no
+EXTRA_PACKAGES=()
 
 REPLACE_PROFILE=0
 
 usage() {
     cat <<EOF
-Usage: ./setup.sh [option]
+Usage: ./setup.sh [option]...
 
   (no option)      install or update everything
   --user           only the per-user parts, no sudo: ckb-monitor, the
@@ -68,14 +89,21 @@ Usage: ./setup.sh [option]
                    and settings, the elecdex launcher and the login autostart
                    entries
   --profile        also replace your ckb-next profile and OpenRGB settings with
-                   the ones in this repo (yours are backed up first; ckb-next
-                   is closed and restarted, OpenRGB must be quit beforehand)
+                   the ones saved in the machine's folder (yours are backed up
+                   first; ckb-next is closed and restarted, OpenRGB must be quit
+                   beforehand)
   --save-profile   copy your current ckb-next profile, OpenRGB settings and
-                   each monitor's elecdex settings and layouts into this repo
+                   each monitor's elecdex settings and layouts into the
+                   machine's folder
+  --machine NAME   use machines/NAME (made from machines/template if it is
+                   new), and keep using it. Without this: the folder named
+                   last time, or else the one named after this computer
+                   ($(hostname_short)).
   -h, --help       show this help
 EOF
 }
 
+hostname_short() { printf '%s\n' "${HOSTNAME%%.*}"; }
 step() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 note() { printf '    %s\n' "$*"; }
 die()  { printf 'setup.sh: %s\n' "$*" >&2; exit 1; }
@@ -111,10 +139,60 @@ fetch() {
     done
 }
 
+# The machine's folder: --machine NAME, else the one named last time
+# (.machine), else this computer's name. A new one starts as a copy of
+# machines/template. Its machine.conf is read here.
+pick_machine() {
+    local host remembered=""
+    host="$(hostname_short)"
+    [[ -f "$MACHINE_CHOICE" ]] && remembered="$(<"$MACHINE_CHOICE")"
+    MACHINE="${MACHINE_ARG:-${remembered:-$host}}"
+    [[ "$MACHINE" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] ||
+        die "\"$MACHINE\" can't name a machine folder: use letters, digits, dots, dashes and underscores"
+    [[ "$MACHINE" != template ]] ||
+        die "machines/template is where new machines start from: pick another name"
+    MACHINE_DIR="$MACHINES/$MACHINE"
+    ELECDEX_SAVED="$MACHINE_DIR/elecdex/profiles"
+    if [[ -n "$MACHINE_ARG" ]]; then
+        if [[ "$MACHINE_ARG" == "$host" ]]; then
+            rm -f "$MACHINE_CHOICE"
+        else
+            printf '%s\n' "$MACHINE_ARG" > "$MACHINE_CHOICE"
+        fi
+    fi
+
+    step "Machine: $MACHINE"
+    if [[ -d "$MACHINE_DIR" ]]; then
+        note "settings and saved profiles from machines/$MACHINE"
+    else
+        cp -R "$MACHINE_TEMPLATE" "$MACHINE_DIR"
+        note "new machine: made machines/$MACHINE from machines/template. Fill in its"
+        note "settings, save your profiles into it (./setup.sh --save-profile), and commit it."
+    fi
+    [[ "$MACHINE" == "$host" ]] ||
+        note "(this computer is $host: ./setup.sh --machine $host switches to its own folder)"
+    if [[ -f "$MACHINE_DIR/machine.conf" ]]; then
+        # shellcheck source=/dev/null
+        source "$MACHINE_DIR/machine.conf"
+    fi
+    [[ "$IT87" == yes || "$IT87" == no ]] ||
+        die "machines/$MACHINE/machine.conf: IT87 is \"$IT87\"; it has to be yes or no"
+}
+
+# Install a machine's settings file for one of the scripts, or remove the
+# installed one if the machine has none, so the script's defaults apply.
+install_settings() {
+    if [[ -f "$1" ]]; then
+        install -D -m 644 "$1" "$2"
+    else
+        rm -f "$2"
+    fi
+}
+
 install_packages() {
     step "Packages"
     local missing=() pkg
-    for pkg in "${PACKAGES[@]}"; do
+    for pkg in "${PACKAGES[@]}" "${EXTRA_PACKAGES[@]}"; do
         [[ -n "$(deb_version "$pkg")" ]] || missing+=("$pkg")
     done
     if ((${#missing[@]} == 0)); then
@@ -303,16 +381,25 @@ close_ckb_next() {
 
 install_profile() {
     step "ckb-next lighting profile"
+    local saved="$MACHINE_DIR/ckb-next/ckb-next.conf"
     if [[ -f "$CKB_CONF" ]] && ((!REPLACE_PROFILE)); then
-        note "keeping your current profile (--profile replaces it with this repo's)"
+        note "keeping your current profile (--profile replaces it with the one in machines/$MACHINE)"
+        return
+    fi
+    if [[ ! -f "$saved" ]]; then
+        if [[ -f "$CKB_CONF" ]]; then
+            note "machines/$MACHINE has no saved ckb-next profile, so yours stays"
+        else
+            note "machines/$MACHINE has no saved ckb-next profile: ckb-next makes its own as it starts"
+        fi
         return
     fi
     if [[ -f "$CKB_CONF" ]]; then
         close_ckb_next
         backup "$CKB_CONF"
     fi
-    install -D -m 644 "$REPO/ckb-next/ckb-next.conf" "$CKB_CONF"
-    note "installed $CKB_CONF"
+    install -D -m 644 "$saved" "$CKB_CONF"
+    note "installed $CKB_CONF from machines/$MACHINE"
 }
 
 # The profile in use becomes Desktop-Aura > Main, the first and current
@@ -321,7 +408,7 @@ install_profile() {
 install_ckb_profile() {
     step "ckb-next profile: Desktop-Aura > Main"
     if [[ ! -f "$CKB_CONF" ]]; then
-        note "no ckb-next profile yet: skipped"
+        note "no ckb-next profile yet: skipped. Once ckb-next has made one, run ./setup.sh --user again."
         return
     fi
     if python3 -I "$REPO/ckb-next/aura-profile.py" --check "$CKB_CONF" >/dev/null; then
@@ -344,9 +431,17 @@ install_openrgb_config() {
             note "keeping your $file"
             continue
         fi
+        if [[ ! -f "$MACHINE_DIR/openrgb/$file" ]]; then
+            if [[ -f "$OPENRGB_CONFIG/$file" ]]; then
+                note "machines/$MACHINE has no saved $file, so yours stays"
+            else
+                note "machines/$MACHINE has no saved $file: OpenRGB makes its own"
+            fi
+            continue
+        fi
         [[ -f "$OPENRGB_CONFIG/$file" ]] && backup "$OPENRGB_CONFIG/$file"
-        install -D -m 644 "$REPO/openrgb/$file" "$OPENRGB_CONFIG/$file"
-        note "installed $OPENRGB_CONFIG/$file"
+        install -D -m 644 "$MACHINE_DIR/openrgb/$file" "$OPENRGB_CONFIG/$file"
+        note "installed $OPENRGB_CONFIG/$file from machines/$MACHINE"
     done
 
     # The profile: every light in Direct mode, dim gray until ckb-monitor
@@ -380,10 +475,15 @@ install_openrgb_config() {
 install_monitor() {
     step "ckb-monitor, run at login by the $SERVICE user service"
     install -D -m 755 "$REPO/ckb-monitor.py" "$MONITOR"
+    install_settings "$MACHINE_DIR/ckb-monitor.settings.py" "$MONITOR_SETTINGS"
     install -D -m 644 "$REPO/systemd/$SERVICE" "$CONFIG/systemd/user/$SERVICE"
     systemctl --user daemon-reload
     systemctl --user enable --quiet "$SERVICE"
-    note "installed $MONITOR and enabled $SERVICE"
+    if [[ -f "$MONITOR_SETTINGS" ]]; then
+        note "installed $MONITOR, with machines/$MACHINE's settings, and enabled $SERVICE"
+    else
+        note "installed $MONITOR (machines/$MACHINE has no settings for it) and enabled $SERVICE"
+    fi
 
     # A copy started by hand would fight the service over the keyboard.
     local service_pid others
@@ -437,17 +537,19 @@ install_autostart() {
     printf '%s\n' "${entry//@HOME@/"$HOME"}" > "$ELECDEX_AUTOSTART"
     chmod 644 "$ELECDEX_AUTOSTART"
     note "elecdex: opens on every monitor at login, each with its own profile"
-    note "(which monitor gets which: SCREENS in $ELECDEX_LAUNCHER)"
+    note "(which monitor gets which: SCREENS in machines/$MACHINE/elecdex-monitors.settings.py)"
 }
 
 # elecdex-monitors.py opens elecdex on each monitor with a profile of its own,
-# and makes a missing profile from its saved copy in this repo, so the path of
-# the saved copies is filled in as it is installed.
+# and makes a missing profile from its saved copy in the machine's folder, so
+# the path of the saved copies is filled in as it is installed. The machine's
+# settings (SCREENS) go next to it.
 install_elecdex_launcher() {
     local launcher
     launcher="$(<"$REPO/elecdex/elecdex-monitors.py")"
     printf '%s\n' "${launcher//@SAVED@/"$ELECDEX_SAVED"}" > "$ELECDEX_LAUNCHER"
     chmod 755 "$ELECDEX_LAUNCHER"
+    install_settings "$MACHINE_DIR/elecdex-monitors.settings.py" "$ELECDEX_SETTINGS"
 }
 
 start_ckb_next() {
@@ -484,19 +586,27 @@ start_elecdex() {
 }
 
 save_profile() {
-    [[ -f "$CKB_CONF" ]] || die "no ckb-next profile at $CKB_CONF"
-    install -D -m 644 "$CKB_CONF" "$REPO/ckb-next/ckb-next.conf"
-    echo "Saved $CKB_CONF to $REPO/ckb-next/"
-    local file
+    step "Saving your profiles in machines/$MACHINE"
+    if [[ -f "$CKB_CONF" ]]; then
+        install -D -m 644 "$CKB_CONF" "$MACHINE_DIR/ckb-next/ckb-next.conf"
+        note "saved $CKB_CONF to machines/$MACHINE/ckb-next/"
+    else
+        note "no ckb-next profile at $CKB_CONF to save"
+    fi
+    local file settings=()
     for file in "${OPENRGB_FILES[@]}"; do
         if [[ -f "$OPENRGB_CONFIG/$file" ]]; then
-            install -D -m 644 "$OPENRGB_CONFIG/$file" "$REPO/openrgb/$file"
-            echo "Saved $OPENRGB_CONFIG/$file to $REPO/openrgb/"
+            install -D -m 644 "$OPENRGB_CONFIG/$file" "$MACHINE_DIR/openrgb/$file"
+            note "saved $OPENRGB_CONFIG/$file to machines/$MACHINE/openrgb/"
         fi
     done
-    "$REPO/elecdex/elecdex-monitors.py" --save ||
-        echo "Some elecdex files couldn't be read (above); their saved copies are unchanged."
-    echo "Commit them to keep them."
+    [[ -f "$MACHINE_DIR/elecdex-monitors.settings.py" ]] &&
+        settings=(--settings "$MACHINE_DIR/elecdex-monitors.settings.py")
+    if ! python3 -I "$REPO/elecdex/elecdex-monitors.py" --save "${settings[@]}" \
+            --saved "$ELECDEX_SAVED" | sed 's/^/    /'; then
+        note "some elecdex files couldn't be read (above); their saved copies are unchanged"
+    fi
+    note "Commit machines/$MACHINE to keep them."
 }
 
 main() {
@@ -506,6 +616,12 @@ main() {
             --user) mode=user ;;
             --profile) REPLACE_PROFILE=1 ;;
             --save-profile) mode=save ;;
+            --machine)
+                (($# > 1)) || { usage >&2; return 2; }
+                MACHINE_ARG="$2"
+                shift
+                ;;
+            --machine=*) MACHINE_ARG="${1#--machine=}" ;;
             -h|--help) usage; return 0 ;;
             *) usage >&2; return 2 ;;
         esac
@@ -513,6 +629,7 @@ main() {
     done
     ((EUID != 0)) || die "run this as your own user, not root; it asks for sudo when needed"
 
+    pick_machine
     if [[ "$mode" == save ]]; then
         save_profile
         return
@@ -527,7 +644,12 @@ main() {
         setup_daemon
         install_elecdex
         install_openrgb
-        install_it87
+        if [[ "$IT87" == yes ]]; then
+            install_it87
+        else
+            step "it87 sensor driver"
+            note "skipped: machines/$MACHINE/machine.conf doesn't ask for it (IT87=no)"
+        fi
     fi
     install_profile
     install_ckb_profile
@@ -538,11 +660,13 @@ main() {
     start_elecdex
     install_monitor
 
-    step "Done"
+    step "Done: machines/$MACHINE"
     if [[ -f "$IT87_MODULES_LOAD" ]]; then
         note "At boot:  ckb-next-daemon, the it87 sensor driver"
-    else
+    elif [[ "$IT87" == yes ]]; then
         note "At boot:  ckb-next-daemon (run ./setup.sh without --user for the it87 sensor driver)"
+    else
+        note "At boot:  ckb-next-daemon"
     fi
     note "At login: ckb-next and OpenRGB (tray), elecdex on every monitor,"
     note "          $SERVICE (keyboard meters and case lighting)"

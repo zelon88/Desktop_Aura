@@ -6,10 +6,16 @@ sci-fi terminal on every monitor. Everything starts at boot or login on
 Lubuntu / Ubuntu 24.04, and one script, `setup.sh`, installs it all on a fresh
 machine.
 
+The repo has two layers. Everything outside [`machines/`](machines/) is the
+same on every machine. Each machine has a folder there of its own, with its
+lights, sensors, monitors and saved profiles: [`machines/PuterVIIII`](machines/PuterVIIII/)
+is the one this was written on, and a new machine starts from
+`machines/template`. See [machines](#machines).
+
 | Piece | What it does | Starts | How |
 |---|---|---|---|
 | `ckb-next-daemon` | Corsair keyboard driver | at boot | system service, from the ckb-next install |
-| `it87` | motherboard sensor driver, for the case temperature | at boot | kernel module built by DKMS, loaded by `/etc/modules-load.d/it87.conf` |
+| `it87` | motherboard sensor driver, for boards with an ITE sensor chip | at boot | kernel module built by DKMS, loaded by `/etc/modules-load.d/it87.conf`; only on machines that ask for it |
 | `ckb-next` | keyboard lighting app, in the system tray | at login, once the tray is up | `~/.config/autostart/ckb-next.autostart.desktop` |
 | `OpenRGB` | drives the motherboard and cooler lighting; its SDK server takes colors from `ckb-monitor` | at login, in the tray once it is up | `~/.config/autostart/desktop-aura-openrgb.desktop` |
 | `ckb-monitor.py` | draws the keyboard meters through ckb-next's Pipe animation, and sends temperature colors to OpenRGB | at login | `Desktop-Aura.service` (systemd user service) |
@@ -21,9 +27,9 @@ next boot or login, or until you start it yourself. If OpenRGB isn't running,
 
 **Contents:** [What it needs](#what-it-needs) ·
 [The keyboard](#the-keyboard) · [The case lighting](#the-case-lighting) ·
-[elecdex on every monitor](#elecdex-on-every-monitor) · [Install](#install) ·
-[Day to day](#day-to-day) · [Troubleshooting](#troubleshooting) ·
-[Files](#files) · [Credits](#credits)
+[elecdex on every monitor](#elecdex-on-every-monitor) · [Machines](#machines) ·
+[Install](#install) · [Day to day](#day-to-day) ·
+[Troubleshooting](#troubleshooting) · [Files](#files) · [Credits](#credits)
 
 ## What it needs
 
@@ -33,9 +39,9 @@ next boot or login, or until you start it yourself. If OpenRGB isn't running,
 - **A Corsair keyboard that ckb-next supports.** The meters use full-size key
   names (F-keys, numpad, media keys). The profile set-up is for the K70 RGB
   MK.2 (US) and leaves other keyboards alone.
-- **Lights that OpenRGB can drive**, for the case lighting. `RGB_LAYOUT` in
-  `ckb-monitor.py` names this machine's: a Gigabyte X570 AORUS ULTRA and an AMD
-  Wraith Prism. Change it for yours.
+- **Lights that OpenRGB can drive**, for the case lighting. `RGB_LAYOUT`, in
+  the machine's settings, says which light shows what; until it is filled in,
+  the case lighting is off.
 - **An NVIDIA GPU with its driver (`nvidia-smi`) or an AMD GPU (`amdgpu`)**, for
   the GPU meter and temperature. Without either, the numpad stays dark and the
   GPU lights stay dim gray. Several GPUs work too, of either kind: the numpad
@@ -73,11 +79,12 @@ rate, on a log scale.
 
 When it starts, every meter sweeps up and back down once, which is also a quick
 check that every key lights. Colors, speeds and full-scale points are constants
-at the top of `ckb-monitor.py`.
+at the top of `ckb-monitor.py`; a machine's settings can change any of them.
 
 F1 comes on at about 5% CPU and goes out below 3%, so on a busy desktop it is
-lit nearly all the time. That is real load: three elecdex windows alone keep
-this machine above 8%, one F-key's worth.
+lit nearly all the time. That is real load: on
+[PuterVIIII](machines/PuterVIIII/), elecdex alone keeps the CPU above 8%, one
+F-key's worth.
 
 ### The ckb-next profile
 
@@ -124,10 +131,10 @@ base color is the background on every key:
 
 Stop, Prev, Play and Next are a level bar for your microphones, in violet: the
 louder you speak, the more keys light, from Stop. `ckb-monitor` listens to
-every microphone PipeWire has (on this machine, the USB mic and the
-motherboard's mic jack) and shows whichever is loudest, so it doesn't matter
-which one you speak into or which is the default input. A mic plugged in or
-removed is noticed within 5 seconds.
+every microphone PipeWire has (a USB mic and the motherboard's mic jack, say)
+and shows whichever is loudest, so it doesn't matter which one you speak into
+or which is the default input. A mic plugged in or removed is noticed within
+5 seconds.
 
 Each mic is measured against its own background noise, which `ckb-monitor`
 keeps track of: about 11 dB above it lights Stop, and about 33 dB lights all
@@ -148,63 +155,44 @@ and it heard only the default input.
 
 Each light takes the green → red color of a temperature. Once it reaches the
 red end of its scale it pulses, about once a second, until 3 seconds after it
-drops below. The front panel strip shows all four at once, as a gradient from
-the hottest at the bottom to the coolest at the top.
+drops below.
 
-| Light (OpenRGB device: zone) | Shows |
-|---|---|
-| AMD Wraith Prism: logo, fan and ring | CPU |
-| X570 AORUS ULTRA: LED_CPU | CPU |
-| X570 AORUS ULTRA: PCI-E Accent | GPU |
-| X570 AORUS ULTRA: I/O Cover | memory |
-| X570 AORUS ULTRA: LED_C1/LED_C2 | case |
-| X570 AORUS ULTRA: D_LED1 strip | four bands: CPU · GPU · memory · case |
-| X570 AORUS ULTRA: D_LED2, the front panel strip | all four as a gradient, hottest at the bottom ([below](#the-front-panel-gradient)) |
+Which light shows what is `RGB_LAYOUT`, in the machine's
+`ckb-monitor.settings.py` ([machines](#machines)). Each line names an OpenRGB
+device and zone (`"*"` for every zone of the device) and what it shows:
 
-| Metric | Source on this machine | Green at | Red at |
+- **one metric** (`"cpu"`, `"gpu"`, `"mem"` or `"case"`) colors the whole zone
+- **several** split a strip into equal bands, the first at its first LED
+  (`BANDS` is all four)
+- **`HOT_FIRST` or `HOT_LAST`** shows all four as one gradient, sorted by how
+  hot each is: the hottest at the strip's first LED (`HOT_FIRST`) or its last
+  (`HOT_LAST`), blended in between. A reading that can't be read (no GPU, say)
+  drops out, and the part of the strip nearest a reading at the red end of its
+  scale pulses. At start-up the strip fills from its hot end, which shows which
+  end that is.
+- **a fourth item**, a number, repeats the bands or gradient every that many
+  LEDs, for a header OpenRGB sizes longer than the strip on it
+
+`ckb-monitor.py --rgb-list` prints OpenRGB's devices and zones next to what
+each one shows. LEDs that `RGB_LAYOUT` doesn't mention are left alone.
+[`machines/PuterVIIII`](machines/PuterVIIII/) has a worked example: a
+motherboard, a cooler, a strip in bands and a front panel strip as a gradient.
+
+| Metric | Read from, first found | Green at | Red at |
 |---|---|---|---|
-| CPU | `k10temp` Tdie | 40 °C | 74 °C |
-| GPU | `nvidia-smi` | 35 °C | 88 °C |
-| memory | memory use | 0% | 100% |
-| case | the board's System 1 sensor, through [it87](#the-it87-sensor-driver) | 25 °C | 47 °C |
+| CPU | `k10temp` or `zenpower` (AMD), `coretemp` (Intel), `cpu_thermal` | 40 °C | 85 °C |
+| GPU | `nvidia-smi` or `amdgpu`: the hottest GPU | 35 °C | 85 °C |
+| memory | a DIMM sensor (`jc42`, `spd5118`); without one, memory use (0–100%) | 30 °C | 70 °C |
+| case | a board sensor labeled as the case air (System, SYSTIN, Ambient, Case, Motherboard); without one, the hottest NVMe drive (30–70 °C) | 25 °C | 50 °C |
 
-The red ends are the highest readings this machine reached while gaming, with
-the GTX 1660 Ti at 100%, so at its hottest the lights are red and pulsing.
-`TEMP_SCALE` in `ckb-monitor.py` holds both ends of each scale.
-
-- **Memory** isn't a real temperature here. A DIMM temperature sensor would
-  sit on the motherboard's SMBus, and the `i2c-piix4` driver finds no SMBus
-  adapter, so the memory light shows memory use instead, like the 1 … 0 keys.
-  If a DIMM sensor (`jc42`, `spd5118`) ever turns up, `ckb-monitor` uses it the
-  next time it starts, scaled 30–70 °C.
-- **Case** is the System 1 sensor, picked in `SENSOR_OVERRIDES` in
-  `ckb-monitor.py`. Without the it87 driver (after a kernel update without its
-  headers, say) the case light follows the hottest NVMe drive instead, scaled
-  30–54 °C.
-
-`ckb-monitor.py --temps` shows what each light reads and from where.
-
-`RGB_LAYOUT` in `ckb-monitor.py` says which light shows what, and `--rgb-list`
-prints OpenRGB's devices and zones next to what each one shows. LEDs that
-`RGB_LAYOUT` doesn't mention are left alone.
+`TEMP_SCALE` holds both ends of each scale, and `SENSOR_OVERRIDES` picks a
+sensor by hand. Both are best set in the machine's settings: the red ends to
+the highest readings the machine reaches under full load, so that at its
+hottest the lights are red and pulsing. `ckb-monitor.py --temps` shows what
+each light reads and from where.
 
 OpenRGB's own effects and its Hardware Sync plugin set colors too. Leave them
-off for the lights above, or the two will take turns.
-
-### The front panel gradient
-
-The four readings are sorted by level, hottest first, and spread evenly up the
-strip: the hottest at the bottom, the coolest at the top, blended in between.
-A light that can't be read (no GPU, say) drops out. The part of the strip
-nearest a reading at the red end of its scale pulses.
-
-- **Which end is the bottom:** `ckb-monitor` puts the hottest reading at the
-  strip's first LED (`HOT_FIRST` in the D_LED2 line of `RGB_LAYOUT`). When it
-  starts, the strip fills from that end and empties back into it. If it fills
-  from the top, change `HOT_FIRST` to `HOT_LAST` and run `./setup.sh --user`.
-- **Strip length:** OpenRGB has the D_LED2 header sized to 90 LEDs (three
-  30-LED segments), so the gradient repeats every 30 LEDs to fit a 30-LED strip.
-  For a strip of another length, change the `30` at the end of that line.
+off for the lights in `RGB_LAYOUT`, or the two will take turns.
 
 ### OpenRGB at login
 
@@ -226,41 +214,47 @@ show their own effects until then.
 
 ### The it87 sensor driver
 
-The board's sensor chips, an ITE IT8688E and IT8792E, are read by the
-out-of-tree [it87](https://github.com/frankcrawford/it87) driver, which knows
-both chips and this board. `it87/` holds a copy of it at upstream commit
-`894c410`, with one change: kernel 6.8 doesn't let modules use
-`device_is_bound()`, so `compat.h` supplies a stand-in. The copy leaves out
-upstream's 32 MB of chip datasheets.
+On boards with an ITE sensor chip, as most Gigabyte boards have, Desktop-Aura
+can install the out-of-tree [it87](https://github.com/frankcrawford/it87)
+driver, which supports more ITE chips and boards than the kernel's own `it87`.
+`it87/` holds a copy of it at upstream commit `894c410`, with one change:
+kernel 6.8 doesn't let modules use `device_is_bound()`, so `compat.h` supplies
+a stand-in. The copy leaves out upstream's 32 MB of chip datasheets.
 
-`setup.sh` (not `--user`: this part needs sudo):
+On a machine whose `machine.conf` has `IT87=yes`, `setup.sh` (not `--user`:
+this part needs sudo):
 
 - builds and installs it with DKMS, as version `v2.0-28-g894c410-aura1`, in
   place of the kernel's own `it87` and of any other version in DKMS, and loads
   it
 - loads it at every boot (`/etc/modules-load.d/it87.conf`)
-- installs this board's sensor names for `sensors`
-  (`/etc/sensors.d/gigabyte-it87.conf`): System 1, System 2, VRM MOS, PCH,
-  PCIEX16 and the rest. The driver itself names nothing, so
-  `ckb-monitor.py --temps` calls System 1 `it8688_4008090b temp1`.
+- installs the board's sensor names for `sensors`
+  (`/etc/sensors.d/gigabyte-it87.conf`), on Gigabyte boards the driver
+  identifies. The driver itself names nothing, so `ckb-monitor.py --temps`
+  calls a sensor `it8688_4008090b temp1`, say, and `SENSOR_OVERRIDES` picks it
+  by that name.
 
-DKMS builds it again for each new kernel whose headers are installed. If the
-case light falls back to the NVMe drives after a kernel update, install that
-kernel's headers (`sudo apt install linux-headers-$(uname -r)`) and rerun
-`./setup.sh`. After changing anything in `it87/`, raise the number at the end
-of `IT87_VERSION` in `setup.sh`, so DKMS builds it again.
+`sudo sensors-detect` names a board's sensor chip. DKMS builds the driver
+again for each new kernel whose headers are installed. If the case light falls
+back to the NVMe drives after a kernel update, install that kernel's headers
+(`sudo apt install linux-headers-$(uname -r)`) and rerun `./setup.sh`. After
+changing anything in `it87/`, raise the number at the end of `IT87_VERSION` in
+`setup.sh`, so DKMS builds it again.
 
 ## elecdex on every monitor
 
 elecdex allows one window per profile, and a profile (settings, theme, saved
 layouts, the current layout) lives in a folder of its own. So
-`elecdex-monitors.py` opens one elecdex per monitor, each with its own folder:
+`elecdex-monitors.py` opens one elecdex per monitor, each with its own folder.
+`SCREENS`, in the machine's `elecdex-monitors.settings.py`, says which: a
+monitor (counted from the left, the way elecdex's own `--monitor=N` counts
+them), a profile folder, and the layout a new profile starts on. Without it:
 
 | Monitor (from the left) | Profile | Starts on |
 |---|---|---|
-| 1 | `~/.config/elecdex-left` | the *earth* layout |
-| 2 | `~/.config/elecdex-right` | the *network* layout |
-| 3 | `~/.config/elecdex`, elecdex's own | whatever it was on |
+| 1 | `~/.config/elecdex`, elecdex's own | whatever it was on |
+| 2 | `~/.config/elecdex-2` | the *network* layout |
+| 3 | `~/.config/elecdex-3` | the *earth* layout |
 | 4 | `~/.config/elecdex-4` | the *cockpit* layout |
 | 5 | `~/.config/elecdex-5` | the *cloud* layout |
 
@@ -268,23 +262,23 @@ The windows open from the left, a quarter of a second apart
 (`STAGGER_SECONDS`), so their start-up sounds cascade across the monitors.
 
 - **Separate windows:** pick a layout or theme in one window and the others
-  don't change. Opening elecdex from the menu brings up the one on monitor 3.
+  don't change. Opening elecdex from the menu brings up the window with
+  elecdex's own profile.
 - **Saved copies:** `./setup.sh --save-profile` copies each monitor's
-  settings, saved layouts and current layout into `elecdex/profiles/` here;
-  commit them to keep them (`~/.config/elecdex-monitors.py --save` saves only
-  elecdex). A profile that is missing, on a new machine or because you deleted
-  its folder, is made from its saved copy, elecdex's own included. Your home
-  folder is written as `@HOME@` in them and filled back in. Sign-ins and API
-  keys aren't in them. The installed launcher reads them from this repo's
-  folder, so run `./setup.sh --user` again if you move the repo.
+  settings, saved layouts and current layout into the machine's
+  `elecdex/profiles/`; commit them to keep them (`~/.config/elecdex-monitors.py
+  --save` saves only elecdex). A profile that is missing, on a new machine or
+  because you deleted its folder, is made from its saved copy, elecdex's own
+  included. Your home folder is written as `@HOME@` in them and filled back
+  in. Sign-ins and API keys aren't in them. The installed launcher reads them
+  from the repo, so run `./setup.sh --user` again if you move the repo.
 - **New profiles** without a saved copy start as a copy of elecdex's own
   settings, theme and saved layouts. Sign-ins and API keys aren't copied:
   enter them again in the window that needs them. The GitHub, AWS and
   earthquake notifications are off in the copies, so each alert pops up once,
   not once per window.
-- **Which monitor gets what:** monitors are counted from the left, the way
-  elecdex's own `--monitor=N` counts them. Edit `SCREENS` in
-  `elecdex/elecdex-monitors.py` and run `./setup.sh --user`. The layout only
+- **Which monitor gets what:** edit `SCREENS` in the machine's
+  `elecdex-monitors.settings.py` and run `./setup.sh --user`. The layout only
   matters when a profile without a saved copy is first made. To put a profile
   back the way it was saved, close its window, delete its folder and run
   `~/.config/elecdex-monitors.py`. Without a saved copy, that starts it over.
@@ -294,6 +288,29 @@ The windows open from the left, a quarter of a second apart
   are open and which have saved copies.
 - In a Wayland session elecdex can't choose a monitor, so only its own profile
   opens there.
+
+## Machines
+
+Each machine's folder, `machines/<name>`, holds what belongs to it alone
+([`machines/README.md`](machines/README.md) has the details):
+
+| File | What it is |
+|---|---|
+| `machine.conf` | what `setup.sh` installs on it besides the rest: the it87 driver (`IT87=yes`), more apt packages (`EXTRA_PACKAGES`) |
+| `ckb-monitor.settings.py` | its case lights (`RGB_LAYOUT`), temperature scales and sensors: any `ckb-monitor.py` constant |
+| `elecdex-monitors.settings.py` | which monitor opens which elecdex profile (`SCREENS`) |
+| `ckb-next/`, `openrgb/`, `elecdex/profiles/` | the profiles `./setup.sh --save-profile` saved from it |
+
+The settings files are Python: `NAME = value` lines that replace the constants
+of the same name at the top of the script. `setup.sh` installs them next to the
+scripts in `~/.config`.
+
+`setup.sh` uses the folder named after the computer (its hostname), unless
+`--machine NAME` picked another, which it then keeps using. On a computer with
+no folder yet, it makes one as a copy of `machines/template` and carries on
+with the defaults: no case lighting and no it87 driver until the settings say
+so. Fill them in, save your profiles into the folder and commit it. A fork's
+machines go here too, next to the others.
 
 ## Install
 
@@ -307,43 +324,50 @@ Run it as your own user, from a terminal in your desktop session. It asks for
 sudo when it needs it and skips anything already done, so it is safe to rerun.
 In order, it:
 
-1. installs ckb-next's build dependencies, DKMS and lm-sensors with apt
-2. builds and installs [ckb-next](https://github.com/ckb-next/ckb-next) 0.6.2
+1. picks the [machine's folder](#machines), making it from `machines/template`
+   if it is new, and reads its `machine.conf`
+2. installs ckb-next's build dependencies, DKMS, lm-sensors and
+   pulseaudio-utils (elecdex runs its `pactl` and `parec`) with apt, plus the
+   machine's `EXTRA_PACKAGES`
+3. builds and installs [ckb-next](https://github.com/ckb-next/ckb-next) 0.6.2
    from source, unless that version or newer is already installed
-3. enables `ckb-next-daemon` at boot, with a drop-in
+4. enables `ckb-next-daemon` at boot, with a drop-in
    (`/etc/systemd/system/ckb-next-daemon.service.d/desktop-aura.conf`) that
    turns off its automatic restart
-4. downloads and installs elecdex 0.1.13 from its GitHub releases, unless that
+5. downloads and installs elecdex 0.1.13 from its GitHub releases, unless that
    version or newer is installed
-5. downloads and installs [OpenRGB](https://openrgb.org) 1.1 with its Effects
+6. downloads and installs [OpenRGB](https://openrgb.org) 1.1 with its Effects
    and Hardware Sync plugins, and the hidapi build it needs, from OpenRGB's
    Codeberg releases (each file checked against a SHA-256 kept in `setup.sh`),
    unless they are installed
-6. builds and installs the [it87 sensor driver](#the-it87-sensor-driver) with
-   DKMS, loads it now and at every boot, and installs the board's sensor names
-7. installs the ckb-next profile from `ckb-next/ckb-next.conf`, but only if you
+7. if the machine has `IT87=yes`, builds and installs the [it87 sensor
+   driver](#the-it87-sensor-driver) with DKMS, loads it now and at every boot,
+   and installs the board's sensor names
+8. installs the ckb-next profile saved in the machine's folder, but only if you
    don't have one yet
-8. makes your ckb-next profile [Desktop-Aura › Main](#the-ckb-next-profile),
+9. makes your ckb-next profile [Desktop-Aura › Main](#the-ckb-next-profile),
    cleaning it up the first time. ckb-next is closed for this (it saves your
    profile as it quits), your profile is backed up next to itself, and ckb-next
    is started again.
-9. installs OpenRGB's settings and zone layout from `openrgb/`, but only the
-   files you don't have yet; has OpenRGB make the
-   [Desktop-Aura profile](#openrgb-at-login) if it doesn't exist, and sets
-   OpenRGB to load it when it opens and after sleep. OpenRGB has to be closed
-   for this part: if it is running, `setup.sh` says so and leaves it for the
-   next run.
-10. sets ckb-next and OpenRGB (with its SDK server on) to start at login once the
-   tray is up, and elecdex to open on every monitor at login; starts ckb-next
-   and OpenRGB now if they aren't running, and opens elecdex on any monitor that
-   doesn't have it
-11. installs `ckb-monitor.py` to `~/.config/` and enables `Desktop-Aura.service`
+10. installs OpenRGB's settings and zone layout saved in the machine's folder,
+    but only the files you don't have yet; has OpenRGB make the
+    [Desktop-Aura profile](#openrgb-at-login) if it doesn't exist, and sets
+    OpenRGB to load it when it opens and after sleep. OpenRGB has to be closed
+    for this part: if it is running, `setup.sh` says so and leaves it for the
+    next run.
+11. sets ckb-next and OpenRGB (with its SDK server on) to start at login once
+    the tray is up, and elecdex to open on every monitor at login, with the
+    machine's `SCREENS`; starts ckb-next and OpenRGB now if they aren't
+    running, and opens elecdex on any monitor that doesn't have it
+12. installs `ckb-monitor.py` and the machine's settings for it to `~/.config/`,
+    and enables `Desktop-Aura.service`
 
 | Option | Does |
 |---|---|
-| `--user` | only steps 7–11, with no sudo. Use it after a `git pull`, or after editing `ckb-monitor.py` or `elecdex-monitors.py`. |
-| `--profile` | replaces your ckb-next profile and OpenRGB settings with the repo's (yours are backed up next to them). ckb-next is closed and restarted for it; quit OpenRGB first. |
-| `--save-profile` | copies your current ckb-next profile, OpenRGB settings and each monitor's elecdex settings and layouts into the repo, so you can commit them |
+| `--user` | only steps 1 and 8–12, with no sudo. Use it after a `git pull`, or after editing a script or the machine's settings. |
+| `--profile` | replaces your ckb-next profile and OpenRGB settings with the ones saved in the machine's folder (yours are backed up next to them). ckb-next is closed and restarted for it; quit OpenRGB first. |
+| `--save-profile` | copies your current ckb-next profile, OpenRGB settings and each monitor's elecdex settings and layouts into the machine's folder, so you can commit them |
+| `--machine NAME` | uses `machines/NAME` from now on, on this computer; combines with the others |
 
 ## Day to day
 
@@ -364,10 +388,11 @@ systemctl --user disable Desktop-Aura     # don't start at login
   `~/.config/systemd/user/Desktop-Aura.service`, then
   `systemctl --user daemon-reload && systemctl --user restart Desktop-Aura`.
   `--no-mic` there leaves the microphones alone.
-- **Change the meters or the case lighting:** edit `ckb-monitor.py` here, then
-  run `./setup.sh --user`.
+- **Change the case lighting, scales or sensors for this machine:** edit its
+  `ckb-monitor.settings.py`, then run `./setup.sh --user`. For every machine,
+  edit `ckb-monitor.py` instead.
 - **Keep lighting or elecdex changes:** run `./setup.sh --save-profile` and
-  commit.
+  commit the machine's folder.
 - **Reopen elecdex windows you closed:** `~/.config/elecdex-monitors.py`. It
   opens only the ones that are closed.
 - **Stop autostarting ckb-next, OpenRGB or elecdex:** delete its file in
@@ -386,20 +411,27 @@ systemctl --user disable Desktop-Aura     # don't start at login
 - **The profile is still called Demo:** `setup.sh` hasn't run since this
   version. Run `./setup.sh --user`, and check that it prints "renamed
   Desktop-Aura".
+- **The case lights don't change, and the log says "RGB_LAYOUT is empty":**
+  the machine's settings don't name any lights yet ([the case
+  lighting](#the-case-lighting)).
 - **The case lights don't change, and the log says "OpenRGB: no connection":**
   OpenRGB isn't running, or its SDK server is off. Start it with
   `openrgb --startminimized --server`, or press Start Server on its SDK Server
   tab.
 - **A case light shows the wrong thing, or stays dark:** run `--rgb-list`. The
   log also names any `RGB_LAYOUT` line whose device or zone OpenRGB doesn't have.
+- **The log says a settings file "sets X, which isn't a setting":** a typo in
+  the machine's settings; the line is ignored until it is fixed.
 - **The media keys never light:** check that the mic isn't muted, in your
   sound settings or on the mic itself, and that `wpctl status` lists it under
   Sources. If the log says "can't list microphones", `ckb-monitor` can't reach
   PipeWire. See [the microphone keys](#the-microphone-keys).
-- **`--temps` says the case comes from the "hottest NVMe drive":** the it87
-  driver isn't loaded. `lsmod | grep it87` shows whether it is, and
-  `dkms status it87` whether it is built for the running kernel. See [the it87
-  sensor driver](#the-it87-sensor-driver).
+- **`--temps` says the case comes from the "hottest NVMe drive":** no board
+  sensor is labeled as the case. If the board has an ITE chip, the it87 driver
+  may be missing: `lsmod | grep it87` shows whether it is loaded, and
+  `dkms status it87` whether it is built for the running kernel ([the it87
+  sensor driver](#the-it87-sensor-driver)). Otherwise, pick the sensor in
+  `SENSOR_OVERRIDES`.
 - **ckb-next's tray icon is missing after login:** turning "Start ckb-next at
   login" off and back on in ckb-next rewrites its autostart file without the
   line that makes it wait for the tray. Run `./setup.sh --user` to put it back.
@@ -410,6 +442,8 @@ systemctl --user disable Desktop-Aura     # don't start at login
   them to hold still for 2 seconds (`SETTLE_SECONDS`), which you can raise.
 - **OpenRGB starts twice at login:** OpenRGB's own Start at Login setting is
   on as well. Turn one off; `setup.sh` steps aside when OpenRGB's own is on.
+- **`setup.sh` uses the wrong machine's folder:** its first step names the
+  folder. `./setup.sh --machine NAME` picks the right one.
 
 ## Files
 
@@ -421,20 +455,24 @@ systemctl --user disable Desktop-Aura     # don't start at login
 | `autostart/ckb-next.autostart.desktop` | `~/.config/autostart/` (only if missing; otherwise the tray line is appended) |
 | `autostart/desktop-aura-openrgb.desktop` | `~/.config/autostart/` (unless OpenRGB's own Start at Login is on) |
 | `autostart/elecdex.desktop` | `~/.config/autostart/`, with your home folder filled in |
-| `elecdex/elecdex-monitors.py` | `~/.config/elecdex-monitors.py`, with the path of `elecdex/profiles/` filled in |
-| `elecdex/profiles/` | not installed: the launcher makes a missing elecdex profile from its saved copy here |
-| `ckb-next/ckb-next.conf` | `~/.config/ckb-next/` (only if missing, or with `--profile`) |
+| `elecdex/elecdex-monitors.py` | `~/.config/elecdex-monitors.py`, with the path of the machine's `elecdex/profiles/` filled in |
 | `ckb-next/aura-profile.py` | not installed: `setup.sh` runs it to set up the Desktop-Aura profile |
-| `openrgb/OpenRGB.json`, `openrgb/Configuration.json` | `~/.config/OpenRGB/` (only if missing, or with `--profile`) |
 | `openrgb/aura-openrgb.py` | not installed: `setup.sh` runs it to have OpenRGB load the Desktop-Aura profile |
-| `it87/` (the driver's source) | `/usr/src/it87-v2.0-28-g894c410-aura1/`, which DKMS builds into the kernel's modules |
+| `it87/` (the driver's source) | `/usr/src/it87-v2.0-28-g894c410-aura1/`, which DKMS builds into the kernel's modules (`IT87=yes` only) |
 | `it87/Sensors configs/Gigabyte/` | not installed: `setup.sh` runs its `install-sensorsd.sh` to make `/etc/sensors.d/gigabyte-it87.conf` |
+| `machines/<name>/machine.conf` | not installed: `setup.sh` reads it |
+| `machines/<name>/ckb-monitor.settings.py` | `~/.config/ckb-monitor.settings.py` |
+| `machines/<name>/elecdex-monitors.settings.py` | `~/.config/elecdex-monitors.settings.py` |
+| `machines/<name>/ckb-next/ckb-next.conf` | `~/.config/ckb-next/` (only if missing, or with `--profile`) |
+| `machines/<name>/openrgb/OpenRGB.json`, `Configuration.json` | `~/.config/OpenRGB/` (only if missing, or with `--profile`) |
+| `machines/<name>/elecdex/profiles/` | not installed: the launcher makes a missing elecdex profile from its saved copy here |
+| `machines/template/` | not installed: a new machine's folder starts as a copy of it |
 
-`ckb-next/ckb-next.conf` is keyed by the keyboard's serial number, so it applies
-to the same keyboard on any machine. That serial is visible to anyone who can
-see this repo, and so are the motherboard controller's serial and USB location
-in `openrgb/Configuration.json` and the web pages in your elecdex layouts
-(`elecdex/profiles/`).
+A machine's `ckb-next/ckb-next.conf` is keyed by the keyboard's serial number,
+so it applies to the same keyboard on any machine. That serial is visible to
+anyone who can see this repo, and so are the motherboard controller's serial
+and USB location in `openrgb/Configuration.json`, the web pages in the elecdex
+layouts (`elecdex/profiles/`) and the machine's name.
 
 ## Credits
 

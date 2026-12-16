@@ -43,13 +43,14 @@ Case lighting (OpenRGB)
   Each light takes the green > red color of a temperature: CPU, GPU (the
   hottest, with several), memory or case. A light at or past the red end of its
   scale (TEMP_SCALE) pulses, and keeps pulsing TEMP_ALERT_HOLD seconds after.
-  RGB_LAYOUT below says which light shows what. A strip can be split into
-  bands, one per metric, or show all four as one gradient, sorted from the
-  hottest at one end to the coolest at the other (the front panel strip,
-  hottest at the bottom).
+  RGB_LAYOUT says which light shows what. It comes from the machine's settings
+  (below); without them it is empty, and every light is left alone. A strip
+  can be split into bands, one per metric, or show all four as one gradient,
+  sorted from the hottest at one end to the coolest at the other.
   Memory and case need a sensor the kernel can read. With no DIMM sensor the
-  memory light shows memory use instead; with no case sensor on the board (the
-  it87 driver isn't loaded) the case light follows the hottest NVMe drive.
+  memory light shows memory use instead; with no case sensor (on a board whose
+  sensor chip needs a driver the kernel doesn't have, such as it87) the case
+  light follows the hottest NVMe drive.
   --temps shows what was picked.
   OpenRGB has to be running with its SDK server on (openrgb --server, or Start
   Server on its SDK Server tab). Until it is, the keyboard carries on alone and
@@ -71,10 +72,17 @@ Usage
   ckb-monitor.py --temps        print the temperatures and where they come from
   ckb-monitor.py --rgb-list     print OpenRGB's devices and zones, and what each shows
   ckb-monitor.py --pipe PATH    use another Pipe FIFO
+  ckb-monitor.py --settings FILE  read this machine's settings from FILE
   ckb-monitor.py --dry-run      print keyboard frames instead of sending them
   ckb-monitor.py --dry-run --once   print a single frame of current values
 
-Colors, speeds, scales and the case-lighting layout are constants below.
+Settings
+  Colors, speeds, scales and the case-lighting layout are constants below, set
+  for any machine. A machine's own values (its lights, its sensors, its
+  temperature scales) live in its folder in the Desktop-Aura repo, as
+  machines/<name>/ckb-monitor.settings.py. setup.sh installs that file next to
+  this script, as ckb-monitor.settings.py, and it is read at start: Python,
+  NAME = value lines that replace the constants of the same name.
 """
 
 import argparse
@@ -143,9 +151,7 @@ MIC_COLOR = (180, 0, 255)  # violet: a sound level, not a load
 # the rate on a log scale: roughly linear below knee, red at full.
 NVME_SCALE = (0.0, 1.0, 7000.0)  # MiB/s; one 980 PRO reads ~7000
 DISK_SCALE = (0.0, 1.0, 1000.0)  # MiB/s; RAID array high end, USB disks ~120
-IO_SCALE = {
-    "nvme_read": NVME_SCALE, "nvme_write": NVME_SCALE, "nvme_io": NVME_SCALE,
-    "disk_read": DISK_SCALE, "disk_write": DISK_SCALE, "disk_io": DISK_SCALE,
+IO_SCALE = {  # the other I/O keys; the NVMe and disk keys use the two above
     "page_in": (0.0, 1.0, 2000.0),         # MiB/s
     "page_out": (0.0, 1.0, 2000.0),        # MiB/s
     "major_faults": (0.0, 10.0, 5000.0),   # per second
@@ -201,39 +207,30 @@ OFF = (0, 0, 0)
 # each is: the hottest at the zone's first LED (HOT_FIRST) or its last LED
 # (HOT_LAST), the coolest at the other end. A fourth item repeats the bands or
 # the gradient every that many LEDs. Later lines win where two cover the same
-# LED. Metrics: cpu, gpu, mem, case.
+# LED. Metrics: cpu, gpu, mem, case. Example lines:
+#     ("AMD Wraith Prism", "*", "cpu"),
+#     ("X570 AORUS ULTRA", "D_LED1", BANDS),
+#     ("X570 AORUS ULTRA", "D_LED2", HOT_FIRST, 30),
+# Lights differ from machine to machine, so this is empty here and filled in by
+# the machine's settings file.
 BANDS = ("cpu", "gpu", "mem", "case")
 HOT_FIRST, HOT_LAST = "hot-first", "hot-last"
-RGB_LAYOUT = [
-    ("AMD Wraith Prism", "*", "cpu"),
-    ("X570 AORUS ULTRA", "LED_CPU", "cpu"),
-    ("X570 AORUS ULTRA", "PCI-E Accent", "gpu"),
-    ("X570 AORUS ULTRA", "I/O Cover", "mem"),
-    ("X570 AORUS ULTRA", "LED_C1/LED_C2", "case"),
-    ("X570 AORUS ULTRA", "D_LED1", BANDS),
-    # The front panel strip: a gradient, hottest at the bottom. That takes
-    # HOT_FIRST if the strip's first LED is at the bottom, HOT_LAST if it is at
-    # the top; at start-up the strip fills from its hot end, which shows which
-    # one it is. OpenRGB has this header sized to 90 LEDs (three 30-LED
-    # segments), so the gradient repeats every 30 to fit a 30-LED strip.
-    ("X570 AORUS ULTRA", "D_LED2", HOT_FIRST, 30),
-]
+RGB_LAYOUT = []
 
-# Temperature (°C) at the green and the red end of each metric's scale. The red
-# ends are what this machine reached gaming on 2026-12-15 (GTX 1660 Ti at 100%).
+# Temperature (°C) at the green and the red end of each metric's scale. A
+# machine's settings can set its own, such as the highest readings it reaches
+# under full load.
 TEMP_SCALE = {
-    "cpu": (40.0, 74.0),   # Ryzen Tdie / Intel package
-    "gpu": (35.0, 88.0),
+    "cpu": (40.0, 85.0),   # Ryzen Tdie / Intel package
+    "gpu": (35.0, 85.0),
     "mem": (30.0, 70.0),   # DIMM sensor
-    "case": (25.0, 47.0),  # board sensor
-    "nvme": (30.0, 54.0),  # case stand-in: the hottest NVMe drive
+    "case": (25.0, 50.0),  # board sensor
+    "nvme": (30.0, 70.0),  # case stand-in: the hottest NVMe drive
 }
 # Pick a sensor by hand: metric -> (hwmon chip, label), as --temps names them.
-# The it87 driver (it87/ in this repo) gives no labels, so a sensor is "tempN";
-# `sensors` shows the board's names once setup.sh has installed them.
-SENSOR_OVERRIDES = {
-    "case": ("it8688_4008090b", "temp1"),  # X570 AORUS ULTRA: "System 1"
-}
+# A driver that gives no labels (it87) names a sensor "tempN"; `sensors` shows
+# the board's names for them.
+SENSOR_OVERRIDES = {}
 CPU_SENSORS = [  # first one present wins
     ("k10temp", "Tdie"), ("zenpower", "Tdie"), ("k10temp", "Tctl"),
     ("coretemp", "Package id 0"), ("cpu_thermal", "temp1"),
@@ -257,12 +254,62 @@ MIC_CHUNK = 0.05     # seconds of sound per level reading
 MIC_RESCAN = 5.0     # seconds between looks for microphones plugged in or removed
 MIC_STALE = 0.5      # seconds; a mic with no newer reading counts as silent
 PW_RECORD = ["pw-record", "-P", '{ application.name = "Desktop-Aura" media.name = "mic meter" }',
-             "--format", "s16", "--rate", str(MIC_RATE), "--channels", "1", "--latency", "50ms"]
+             "--format", "s16", "--channels", "1", "--latency", "50ms"]  # + --rate MIC_RATE
 
 NVIDIA_SMI = [  # every NVIDIA GPU, one line each per loop
     "nvidia-smi", "--query-gpu=index,utilization.gpu,temperature.gpu",
     "--format=csv,noheader,nounits", "--loop-ms=250",
 ]
+
+
+# --- This machine's settings -------------------------------------------------
+# Applied here, before any code below is defined, so everything sees them.
+
+def settings_file():
+    """(path, given): --settings FILE from the command line, else the file next to this script."""
+    args = sys.argv[1:]
+    for i, arg in enumerate(args):
+        if arg == "--settings" and i + 1 < len(args):
+            return args[i + 1], True
+        if arg.startswith("--settings="):
+            return arg.partition("=")[2], True
+    return os.path.splitext(os.path.abspath(__file__))[0] + ".settings.py", False
+
+
+def load_settings(path, given):
+    """Replace the constants above with the ones path sets. Returns path, or None if it doesn't exist.
+
+    The file runs with the constants already set, so it can build on them
+    ({**TEMP_SCALE, "cpu": ...}, BANDS, HOT_FIRST).
+    """
+    defaults = {name: value for name, value in globals().items() if name.isupper()}
+    try:
+        with open(path, encoding="utf-8") as f:
+            code = compile(f.read(), path, "exec")
+    except FileNotFoundError:
+        if given:
+            sys.exit(f"ckb-monitor: no settings file at {path}")
+        return None
+    except (OSError, SyntaxError, ValueError) as e:
+        sys.exit(f"ckb-monitor: can't read the settings in {path}: {e}")
+    settings = dict(defaults, re=re)
+    try:
+        exec(code, settings)
+    except Exception as e:
+        sys.exit(f"ckb-monitor: the settings in {path} failed: {type(e).__name__}: {e}")
+    for name, value in settings.items():
+        if name in defaults:
+            globals()[name] = value
+        elif name.isupper():
+            print(f"ckb-monitor: {path} sets {name}, which isn't a setting: ignored",
+                  file=sys.stderr)
+    return path
+
+
+SETTINGS_FILE = load_settings(*settings_file())
+# The NVMe and disk keys use NVME_SCALE and DISK_SCALE, unless IO_SCALE names them.
+IO_SCALE = {**{f"nvme_{kind}": NVME_SCALE for kind in ("read", "write", "io")},
+            **{f"disk_{kind}": DISK_SCALE for kind in ("read", "write", "io")}, **IO_SCALE}
 
 
 # --- Helpers -----------------------------------------------------------------
@@ -569,7 +616,7 @@ class Microphones:
                     if self._stop.is_set():
                         break
                     try:
-                        proc = subprocess.Popen(PW_RECORD + ["--target", name, "-"],
+                        proc = subprocess.Popen(PW_RECORD + ["--rate", str(MIC_RATE), "--target", name, "-"],
                                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
                     except OSError:
                         continue
@@ -1430,6 +1477,9 @@ def run_rgb_list():
             print(f"    {name:<20} {count:>4} LEDs   {what}")
     for line in unmatched:
         print(f"Not found: {line} (in RGB_LAYOUT)")
+    if not RGB_LAYOUT:
+        print("RGB_LAYOUT is empty, so ckb-monitor lights none of these.")
+    print(f"RGB_LAYOUT from: {SETTINGS_FILE or 'the defaults (no settings file)'}")
 
 
 def exit_on_signal(signum, _frame):
@@ -1442,6 +1492,9 @@ def main():
                     "animation, and temperature colors on OpenRGB devices.")
     parser.add_argument("--pipe", default=PIPE_PATH,
                         help=f"Pipe animation FIFO (default: {PIPE_PATH})")
+    parser.add_argument("--settings", metavar="FILE",
+                        help="this machine's settings (default: ckb-monitor.settings.py "
+                             "next to this script)")
     parser.add_argument("--no-rgb", action="store_true",
                         help="leave OpenRGB alone: keyboard only")
     parser.add_argument("--no-mic", action="store_true",
@@ -1482,8 +1535,13 @@ def main():
         if args.once:
             run_once(writer, gpu)
             return
+        print(f"ckb-monitor: settings: {SETTINGS_FILE or 'the defaults (no settings file)'}.",
+              file=sys.stderr)
         print(f"ckb-monitor: GPU source: {gpu_source}. Ctrl+C to stop.", file=sys.stderr)
-        if not args.no_rgb and not args.dry_run:
+        if not RGB_LAYOUT and not args.no_rgb and not args.dry_run:
+            print("ckb-monitor: RGB_LAYOUT is empty, so the case lighting is off.",
+                  file=sys.stderr)
+        elif not args.no_rgb and not args.dry_run:
             thermals = Thermals(gpu, gpu_source)
             print("ckb-monitor: temperatures: " + "; ".join(
                 f"{metric}: {thermals.describe(metric)}" for metric in METRICS) + ".",
