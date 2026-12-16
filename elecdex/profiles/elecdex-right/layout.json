@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "root": {
+    "kind": "split",
+    "id": "s2f-zlyifz",
+    "direction": "column",
+    "children": [
+      {
+        "kind": "split",
+        "id": "s5r-23m2ol",
+        "direction": "row",
+        "children": [
+          {
+            "kind": "pane",
+            "id": "p2a-gvur6m",
+            "widget": "web.youtubetv",
+            "state": {
+              "url": "https://www.youtube.com/tv#/",
+              "tint": true
+            }
+          },
+          {
+            "kind": "pane",
+            "id": "p5q-in4fx8",
+            "widget": "web.browser",
+            "state": {
+              "url": "https://github.com/zelon88"
+            }
+          }
+        ],
+        "sizes": [
+          0.34194711538461536,
+          0.6580528846153846
+        ]
+      },
+      {
+        "kind": "split",
+        "id": "s2e-nejce6",
+        "direction": "row",
+        "children": [
+          {
+            "kind": "pane",
+            "id": "p2b-3kuqcw",
+            "widget": "nowplaying"
+          },
+          {
+            "kind": "pane",
+            "id": "p2c-sgmi56",
+            "widget": "spectrum"
+          },
+          {
+            "kind": "pane",
+            "id": "p2d-od2j1q",
+            "widget": "mixer"
+          }
+        ],
+        "sizes": [
+          0.32,
+          0.44,
+          0.24
+        ]
+      }
+    ],
+    "sizes": [
+      0.810522243713733,
+      0.18947775628626695
+    ]
+  }
+}

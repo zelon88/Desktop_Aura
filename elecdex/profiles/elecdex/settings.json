@@ -1,0 +1,158 @@
+{
+  "version": 1,
+  "theme": "tron",
+  "sound": {
+    "enabled": true,
+    "volume": 0.5
+  },
+  "motion": "system",
+  "terminal": {
+    "startDirectory": "",
+    "fontSize": 13,
+    "confirmPaste": true,
+    "bell": "both",
+    "win32InputMode": true
+  },
+  "reading": {
+    "aichat": 100,
+    "elec": 100,
+    "translate": 100,
+    "rss": 100
+  },
+  "launcher": {
+    "showSystem": true,
+    "items": []
+  },
+  "keybindings": {},
+  "window": {
+    "trayIcon": false,
+    "minimizeToTray": false,
+    "closeToTray": false,
+    "globalShortcut": false,
+    "startInBackground": false,
+    "display": null
+  },
+  "layout": {
+    "confirmSwitch": true
+  },
+  "web": {
+    "tint": false
+  },
+  "network": {
+    "pingHost": "1.1.1.1"
+  },
+  "updates": {
+    "check": true
+  },
+  "quakes": {
+    "source": "auto",
+    "notify": false,
+    "minIntensity": "5-",
+    "minMagnitude": 6,
+    "tsunami": true,
+    "system": true,
+    "sound": true
+  },
+  "aws": {
+    "incidents": {
+      "notify": true,
+      "system": true,
+      "minSeverity": "warn"
+    }
+  },
+  "github": {
+    "incidents": {
+      "notify": true,
+      "system": true,
+      "minSeverity": "info",
+      "skip": [
+        "Copilot"
+      ]
+    }
+  },
+  "reminders": {
+    "notify": true,
+    "system": true,
+    "sound": true,
+    "snoozeMinutes": 10,
+    "leadMinutes": 0
+  },
+  "ai": {
+    "providers": [
+      {
+        "id": "anthropic",
+        "name": "Anthropic",
+        "kind": "anthropic",
+        "baseUrl": "https://api.anthropic.com",
+        "model": "claude-opus-5"
+      }
+    ],
+    "systemPrompt": "",
+    "compact": false
+  },
+  "agents": {
+    "sources": [
+      "claude-code"
+    ]
+  },
+  "git": {
+    "openCommand": ""
+  },
+  "logWatch": {
+    "keepLines": 5000,
+    "initialLines": 500
+  },
+  "translate": {
+    "modelId": "plamo3-2b-q4km",
+    "ctx": 16384,
+    "device": "auto",
+    "idleMinutes": 10,
+    "live": true,
+    "saveHistory": true
+  },
+  "clock": {
+    "face": "longitude"
+  },
+  "chip8": {
+    "core": true,
+    "volume": 0.5
+  },
+  "elec16": {
+    "volume": 0.5,
+    "skin": "elec",
+    "link": {
+      "on": true,
+      "ai": {
+        "on": false,
+        "provider": ""
+      },
+      "cart": {
+        "on": true
+      }
+    }
+  },
+  "elec": {
+    "seats": [
+      {
+        "provider": "",
+        "model": ""
+      },
+      {
+        "provider": "",
+        "model": ""
+      },
+      {
+        "provider": "",
+        "model": ""
+      }
+    ],
+    "personas": [
+      "",
+      "",
+      ""
+    ],
+    "rule": "majority",
+    "rounds": 1
+  },
+  "plugins": {}
+}

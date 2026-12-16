@@ -1,0 +1,136 @@
+{
+  "version": 1,
+  "root": {
+    "kind": "split",
+    "id": "s1m-aofghl",
+    "direction": "row",
+    "children": [
+      {
+        "kind": "split",
+        "id": "s1l-lbwluc",
+        "direction": "column",
+        "children": [
+          {
+            "kind": "pane",
+            "id": "p1d-d23c6b",
+            "widget": "clock"
+          },
+          {
+            "kind": "pane",
+            "id": "p1e-2t3em0",
+            "widget": "sysinfo"
+          },
+          {
+            "kind": "pane",
+            "id": "p1f-uv1qj3",
+            "widget": "cpu"
+          },
+          {
+            "kind": "pane",
+            "id": "p1g-gqa62o",
+            "widget": "memory"
+          },
+          {
+            "kind": "pane",
+            "id": "p1h-a4lbxo",
+            "widget": "disk"
+          },
+          {
+            "kind": "pane",
+            "id": "p1i-b58ig3",
+            "widget": "toplist"
+          },
+          {
+            "kind": "pane",
+            "id": "p1j-12lxal",
+            "widget": "netstat"
+          },
+          {
+            "kind": "pane",
+            "id": "p1k-z7xqla",
+            "widget": "throughput"
+          }
+        ],
+        "sizes": [
+          0.085,
+          0.13,
+          0.165,
+          0.12,
+          0.116,
+          0.164,
+          0.055,
+          0.165
+        ]
+      },
+      {
+        "kind": "split",
+        "id": "s18-e63lz6",
+        "direction": "column",
+        "children": [
+          {
+            "kind": "tabs",
+            "id": "t16-9g3sjz",
+            "children": [
+              {
+                "kind": "pane",
+                "id": "p14-4p37om",
+                "widget": "orbit"
+              },
+              {
+                "kind": "pane",
+                "id": "p15-043y37",
+                "widget": "sky"
+              }
+            ],
+            "activeIndex": 0
+          },
+          {
+            "kind": "pane",
+            "id": "p17-ulqyft",
+            "widget": "terminal",
+            "state": {
+              "cwd": "@HOME@",
+              "sessionId": "efcd72a9-7734-45c9-852f-4e7903570f3e"
+            }
+          }
+        ],
+        "sizes": [
+          0.74,
+          0.26
+        ]
+      },
+      {
+        "kind": "split",
+        "id": "s1c-j0crw1",
+        "direction": "column",
+        "children": [
+          {
+            "kind": "pane",
+            "id": "p19-yaln58",
+            "widget": "globe"
+          },
+          {
+            "kind": "pane",
+            "id": "p1a-t5s73f",
+            "widget": "quakes"
+          },
+          {
+            "kind": "pane",
+            "id": "p1b-brp1gi",
+            "widget": "weather"
+          }
+        ],
+        "sizes": [
+          0.34,
+          0.36,
+          0.3
+        ]
+      }
+    ],
+    "sizes": [
+      0.18,
+      0.61992,
+      0.20008
+    ]
+  }
+}

@@ -1,0 +1,172 @@
+{
+  "version": 1,
+  "root": {
+    "kind": "split",
+    "id": "s29-79se6f",
+    "direction": "row",
+    "children": [
+      {
+        "kind": "split",
+        "id": "s28-zqersk",
+        "direction": "column",
+        "children": [
+          {
+            "kind": "pane",
+            "id": "p20-kdkykk",
+            "widget": "clock"
+          },
+          {
+            "kind": "pane",
+            "id": "p5r-s8tje4",
+            "widget": "launcher"
+          },
+          {
+            "kind": "pane",
+            "id": "p1r-421owd",
+            "widget": "clipboard"
+          },
+          {
+            "kind": "pane",
+            "id": "p7x-yfuz0f",
+            "widget": "filesystem"
+          }
+        ],
+        "sizes": [
+          0.1691102139633114,
+          0.28679782559542955,
+          0.22011278195488726,
+          0.3239791784863718
+        ]
+      },
+      {
+        "kind": "split",
+        "id": "s1v-466vmd",
+        "direction": "column",
+        "children": [
+          {
+            "kind": "pane",
+            "id": "p1n-bqzwe5",
+            "widget": "agents",
+            "state": {
+              "open": "b748f4a4-d9c6-4c73-84a4-6932a87bb184",
+              "file": null
+            }
+          },
+          {
+            "kind": "tabs",
+            "id": "t1q-k6uflk",
+            "children": [
+              {
+                "kind": "pane",
+                "id": "p1o-ypsq3d",
+                "widget": "docker"
+              },
+              {
+                "kind": "pane",
+                "id": "p1p-822jly",
+                "widget": "terminal",
+                "state": {
+                  "cwd": "@HOME@",
+                  "sessionId": "e9d4447e-47ad-428a-8d1c-e6892a70a62d"
+                }
+              }
+            ],
+            "activeIndex": 1
+          },
+          {
+            "kind": "pane",
+            "id": "p7d-03y2j3",
+            "widget": "terminal",
+            "state": {
+              "sessionId": "c265e296-92ea-4b73-9198-196239d952f1",
+              "cwd": "@HOME@"
+            }
+          }
+        ],
+        "sizes": [
+          0.18014924308917074,
+          0.5391547017636853,
+          0.280696055147144
+        ]
+      },
+      {
+        "kind": "split",
+        "id": "slu-5bf1us",
+        "direction": "column",
+        "children": [
+          {
+            "kind": "tabs",
+            "id": "thp-g24djk",
+            "children": [
+              {
+                "kind": "pane",
+                "id": "p5o-xz1ik5",
+                "widget": "git",
+                "state": {
+                  "repo": "9ff4abb9f192c0f1",
+                  "chosen": null,
+                  "commit": "90c4b85974b4d2cede1a52e18c5d987474ddd9ee",
+                  "listWidth": 0.4294464139623671
+                }
+              },
+              {
+                "kind": "pane",
+                "id": "p1w-q6u91u",
+                "widget": "git",
+                "state": {
+                  "repo": "e7d1e159788b900a",
+                  "chosen": null,
+                  "commit": "ab1aaa7c5771c41b8d1a1acd82ae6a09698f4b0f",
+                  "listWidth": 0.5327864666453879,
+                  "split": false,
+                  "graph": "all"
+                }
+              },
+              {
+                "kind": "pane",
+                "id": "pk7-pqizh9",
+                "widget": "git",
+                "state": {
+                  "repo": "7ec129ff0c4b8eeb",
+                  "chosen": null,
+                  "commit": "1dcd5c0f5293e830056a58c20ae655f8ffe40e7c"
+                }
+              },
+              {
+                "kind": "pane",
+                "id": "pk8-3bltvi",
+                "widget": "git",
+                "state": {
+                  "repo": "14de0caa7e81ef6d",
+                  "chosen": null,
+                  "commit": "28188a0c0069c76eee81328c04f057a08944317a"
+                }
+              }
+            ],
+            "activeIndex": 0
+          },
+          {
+            "kind": "pane",
+            "id": "pk9-tke5qj",
+            "widget": "git",
+            "state": {
+              "repo": "9aeb80b9eb94c89b",
+              "chosen": null,
+              "commit": "951641e327fc6e2f02c0138759f4a5af90d85244",
+              "listWidth": 0.43302954499357715
+            }
+          }
+        ],
+        "sizes": [
+          0.5,
+          0.5
+        ]
+      }
+    ],
+    "sizes": [
+      0.21291881183121342,
+      0.297765803553402,
+      0.4893153846153847
+    ]
+  }
+}

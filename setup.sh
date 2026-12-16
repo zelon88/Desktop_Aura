@@ -40,6 +40,7 @@ OPENRGB_PROFILE="Desktop-Aura"
 OPENRGB_PROFILE_COLOR="181818"  # dim gray, ckb-monitor's "no reading" color
 OPENRGB_AUTOSTART="$CONFIG/autostart/desktop-aura-openrgb.desktop"
 ELECDEX_LAUNCHER="$CONFIG/elecdex-monitors.py"
+ELECDEX_SAVED="$REPO/elecdex/profiles"  # each monitor's elecdex settings and layouts
 ELECDEX_AUTOSTART="$CONFIG/autostart/elecdex.desktop"
 DAEMON_DROPIN="/etc/systemd/system/ckb-next-daemon.service.d/desktop-aura.conf"
 
@@ -69,8 +70,8 @@ Usage: ./setup.sh [option]
   --profile        also replace your ckb-next profile and OpenRGB settings with
                    the ones in this repo (yours are backed up first; ckb-next
                    is closed and restarted, OpenRGB must be quit beforehand)
-  --save-profile   copy your current ckb-next profile and OpenRGB settings into
-                   this repo
+  --save-profile   copy your current ckb-next profile, OpenRGB settings and
+                   each monitor's elecdex settings and layouts into this repo
   -h, --help       show this help
 EOF
 }
@@ -429,15 +430,24 @@ install_autostart() {
         install -m 644 "$REPO/autostart/desktop-aura-openrgb.desktop" "$OPENRGB_AUTOSTART"
         note "OpenRGB: starts in the tray at login, with its SDK server on"
     fi
-    # elecdex-monitors.py opens elecdex on each monitor with a profile of its
-    # own. The autostart entry needs its full path, so @HOME@ is filled in here.
-    install -m 755 "$REPO/elecdex/elecdex-monitors.py" "$ELECDEX_LAUNCHER"
+    install_elecdex_launcher
+    # The autostart entry needs the launcher's full path, so @HOME@ is filled in.
     local entry
     entry="$(<"$REPO/autostart/elecdex.desktop")"
     printf '%s\n' "${entry//@HOME@/"$HOME"}" > "$ELECDEX_AUTOSTART"
     chmod 644 "$ELECDEX_AUTOSTART"
     note "elecdex: opens on every monitor at login, each with its own profile"
     note "(which monitor gets which: SCREENS in $ELECDEX_LAUNCHER)"
+}
+
+# elecdex-monitors.py opens elecdex on each monitor with a profile of its own,
+# and makes a missing profile from its saved copy in this repo, so the path of
+# the saved copies is filled in as it is installed.
+install_elecdex_launcher() {
+    local launcher
+    launcher="$(<"$REPO/elecdex/elecdex-monitors.py")"
+    printf '%s\n' "${launcher//@SAVED@/"$ELECDEX_SAVED"}" > "$ELECDEX_LAUNCHER"
+    chmod 755 "$ELECDEX_LAUNCHER"
 }
 
 start_ckb_next() {
@@ -484,6 +494,8 @@ save_profile() {
             echo "Saved $OPENRGB_CONFIG/$file to $REPO/openrgb/"
         fi
     done
+    "$REPO/elecdex/elecdex-monitors.py" --save ||
+        echo "Some elecdex files couldn't be read (above); their saved copies are unchanged."
     echo "Commit them to keep them."
 }
 

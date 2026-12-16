@@ -10,7 +10,8 @@ a folder of its own, and what you change in one window stays in that window.
   from the left, from 1, the way elecdex's own --monitor=N counts them.
   The profile "elecdex" is elecdex's own (~/.config/elecdex), the one its menu
   entry opens.
-  A profile that doesn't exist yet is made from elecdex's own: the same
+  A profile that doesn't exist yet is made from its saved copy (see --save
+  below), if it has one. Otherwise it is made from elecdex's own: the same
   settings, theme and saved layouts, starting on the layout SCREENS names. Its
   GitHub, AWS and earthquake notifications are off, so each one pops up once,
   from elecdex's own profile, not once per monitor.
@@ -20,6 +21,11 @@ a folder of its own, and what you change in one window stays in that window.
   The windows start from the left, STAGGER_SECONDS apart, so their start-up
   sounds cascade across the monitors.
 
+--save copies each profile's settings, saved layouts and current layout into
+its saved copy, in the Desktop-Aura repo's elecdex/profiles (SAVED). Your home
+folder is written there as @HOME@ and filled back in when a profile is made
+from it. Sign-ins and API keys aren't in these files.
+
 Nothing restarts on its own: close a window and it stays closed until the next
 login, or until you run this again.
 
@@ -28,6 +34,8 @@ Usage
   elecdex-monitors.py --login   the same, once the monitor layout has settled
                                 (the login autostart entry uses this)
   elecdex-monitors.py --list    print the monitors and what opens on each
+  elecdex-monitors.py --save    save each profile's settings and layouts in
+                                its saved copy
 """
 
 import argparse
@@ -55,6 +63,15 @@ SCREENS = [
 ELECDEX = "/opt/elecdex/elecdex"
 OWN_PROFILE = "elecdex"
 CONFIG = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+HOME = os.path.expanduser("~")
+# The saved copies, one folder per profile: the repo's elecdex/profiles.
+# setup.sh fills in its path as it installs this file; run from the repo,
+# this is the profiles folder next to it.
+SAVED = "@SAVED@"
+if SAVED.startswith("@"):
+    SAVED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "profiles")
+SAVED_FILES = ("settings.json", "layouts.json", "layout.json")
+HOME_MARK = "@HOME@"  # your home folder, in the saved copies
 # What a new profile copies from elecdex's own. Caches, chats, sign-ins and
 # saved keys stay behind.
 SEED_FILES = ("settings.json", "layouts.json")
@@ -146,13 +163,110 @@ def write_json(path, data):
         f.write("\n")
 
 
+def saved_dir(profile):
+    return os.path.join(SAVED, profile)
+
+
+def has_saved(profile):
+    return any(os.path.isfile(os.path.join(saved_dir(profile), name)) for name in SAVED_FILES)
+
+
+def swap_home(node, old, new):
+    """node, with every path that starts with the folder old starting with new instead."""
+    if isinstance(node, dict):
+        return {key: swap_home(value, old, new) for key, value in node.items()}
+    if isinstance(node, list):
+        return [swap_home(value, old, new) for value in node]
+    if isinstance(node, str) and (node == old or node.startswith(old + "/")):
+        return new + node[len(old):]
+    return node
+
+
+def active_layout(layouts):
+    """The name of the layout a layouts.json has in use, or None."""
+    items = layouts.get("items") if isinstance(layouts, dict) else None
+    if not isinstance(items, list):
+        return None
+    return next((item.get("name") for item in items
+                 if isinstance(item, dict) and item.get("id") == layouts.get("active")), None)
+
+
+def read_live_json(path, tries=10):
+    """The JSON in a file elecdex may be writing: read it again while it is half written.
+
+    FileNotFoundError if there is no such file, ValueError if it never parses.
+    """
+    while True:
+        try:
+            with open(path, encoding="utf-8") as f:
+                return json.load(f)
+        except ValueError:
+            tries -= 1
+            if tries <= 0:
+                raise
+            time.sleep(0.1)
+
+
+def save_all():
+    """Copy each profile's settings and layouts into its saved copy. False if a file couldn't be read."""
+    ok = True
+    for monitor, profile, _ in SCREENS:
+        source, target = profile_dir(profile), saved_dir(profile)
+        if not os.path.isdir(source):
+            print(f"monitor {monitor}: {profile} isn't made yet, so there is nothing to save")
+            continue
+        os.makedirs(target, exist_ok=True)
+        layouts = None
+        for name in SAVED_FILES:
+            copy = os.path.join(target, name)
+            try:
+                data = read_live_json(os.path.join(source, name))
+            except FileNotFoundError:
+                if os.path.exists(copy):
+                    os.remove(copy)  # the profile doesn't have it any more
+                continue
+            except (OSError, ValueError) as error:
+                print(f"monitor {monitor}: couldn't read {os.path.join(source, name)} ({error}), "
+                      f"so its saved copy is unchanged", file=sys.stderr)
+                ok = False
+                continue
+            write_json(copy, swap_home(data, HOME, HOME_MARK))
+            if name == "layouts.json":
+                layouts = data
+        current = active_layout(layouts)
+        on = f", on the {current} layout" if current else ""
+        print(f"Saved {source} to {target}/ (monitor {monitor}{on})")
+    return ok
+
+
+def restore_saved(profile, target):
+    """Write profile's saved copy into the folder target. Returns its current layout, if known."""
+    layouts = None
+    for name in SAVED_FILES:
+        data = read_json(os.path.join(saved_dir(profile), name))
+        if data is None:
+            continue
+        write_json(os.path.join(target, name), swap_home(data, HOME_MARK, HOME))
+        if name == "layouts.json":
+            layouts = data
+    return active_layout(layouts)
+
+
 def make_profile(profile, layout):
-    """Make a new profile from elecdex's own, starting on layout. Returns what it did."""
+    """Make a profile that is missing. Returns what it did.
+
+    From its saved copy if it has one, else from elecdex's own, starting on layout.
+    """
     source, target = profile_dir(OWN_PROFILE), profile_dir(profile)
     os.makedirs(target, mode=0o700)
-    for name in SEED_DIRS:
-        if os.path.isdir(os.path.join(source, name)):
-            shutil.copytree(os.path.join(source, name), os.path.join(target, name))
+    if profile != OWN_PROFILE:
+        for name in SEED_DIRS:
+            if os.path.isdir(os.path.join(source, name)):
+                shutil.copytree(os.path.join(source, name), os.path.join(target, name))
+    if has_saved(profile):
+        current = restore_saved(profile, target)
+        on = f", on the {current} layout" if current else ""
+        return f"made from its saved copy in {saved_dir(profile)}{on}"
 
     settings = read_json(os.path.join(source, "settings.json"))
     if isinstance(settings, dict):
@@ -218,7 +332,8 @@ def open_all(screens_found):
         if is_open(profile):
             print(f"{where}: {profile} is already open")
             continue
-        if profile != OWN_PROFILE and not os.path.isdir(profile_dir(profile)):
+        # A missing profile is made here; elecdex makes its own if it has no saved copy.
+        if not os.path.isdir(profile_dir(profile)) and (profile != OWN_PROFILE or has_saved(profile)):
             print(f"{where}: new profile {profile_dir(profile)}, {make_profile(profile, layout)}")
         if last_start is not None:
             time.sleep(max(0.0, last_start + STAGGER_SECONDS - time.monotonic()))
@@ -245,11 +360,15 @@ def list_all(screens_found):
         profile, layout = wanted[number]
         if is_open(profile):
             state = "open"
-        elif profile == OWN_PROFILE or os.path.isdir(profile_dir(profile)):
+        elif os.path.isdir(profile_dir(profile)) or (profile == OWN_PROFILE and not has_saved(profile)):
             state = "closed"
+        elif has_saved(profile):
+            state = "not made yet; comes from its saved copy"
         else:
             state = f"not made yet; starts on {layout}" if layout else "not made yet"
         print(f"  {number}  {screen:<20} {profile} ({state})  {profile_dir(profile)}")
+    saved = [profile for _, profile, _ in SCREENS if has_saved(profile)]
+    print(f"Saved copies in {SAVED}: {', '.join(saved) if saved else 'none yet (--save makes them)'}")
     if wayland():
         print("This is a Wayland session: elecdex opens only on the primary monitor here.")
 
@@ -261,7 +380,11 @@ def main():
                         help="wait for the monitor layout to settle first (used at login)")
     parser.add_argument("--list", action="store_true",
                         help="print the monitors and what opens on each, then exit")
+    parser.add_argument("--save", action="store_true",
+                        help=f"save each profile's settings and layouts in {SAVED}, then exit")
     args = parser.parse_args()
+    if args.save:
+        sys.exit(0 if save_all() else 1)
     if args.list:
         list_all(monitors())
     else:

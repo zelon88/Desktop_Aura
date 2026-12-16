@@ -1,0 +1,1460 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "mh2dvgec",
+      "name": "standard",
+      "tree": {
+        "version": 1,
+        "root": {
+          "kind": "split",
+          "id": "s5n-w814zq",
+          "direction": "row",
+          "children": [
+            {
+              "kind": "split",
+              "id": "s59-9kjmiq",
+              "direction": "column",
+              "children": [
+                {
+                  "kind": "pane",
+                  "id": "p51-txeyjb",
+                  "widget": "clock"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p52-7chnaq",
+                  "widget": "sysinfo"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p53-lhdfi0",
+                  "widget": "cpu"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p54-y4x4k1",
+                  "widget": "memory"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p55-5p8juo",
+                  "widget": "disk"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p56-q8q8y3",
+                  "widget": "toplist"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p57-tinepu",
+                  "widget": "netstat"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p58-5gi5vi",
+                  "widget": "throughput"
+                }
+              ],
+              "sizes": [
+                0.085,
+                0.13,
+                0.165,
+                0.12,
+                0.116,
+                0.164,
+                0.055,
+                0.165
+              ]
+            },
+            {
+              "kind": "split",
+              "id": "s5h-pzd3aj",
+              "direction": "column",
+              "children": [
+                {
+                  "kind": "tabs",
+                  "id": "t5d-719o31",
+                  "children": [
+                    {
+                      "kind": "pane",
+                      "id": "p5a-x3132w",
+                      "widget": "terminal",
+                      "state": {
+                        "cwd": "@HOME@"
+                      }
+                    },
+                    {
+                      "kind": "pane",
+                      "id": "p5b-by580t",
+                      "widget": "terminal",
+                      "state": {
+                        "cwd": "@HOME@"
+                      }
+                    },
+                    {
+                      "kind": "pane",
+                      "id": "p5c-vmxyru",
+                      "widget": "terminal",
+                      "state": {
+                        "cwd": "@HOME@"
+                      }
+                    }
+                  ],
+                  "activeIndex": 0
+                },
+                {
+                  "kind": "split",
+                  "id": "s5g-ohewiv",
+                  "direction": "row",
+                  "children": [
+                    {
+                      "kind": "pane",
+                      "id": "p5e-qi6f3k",
+                      "widget": "launcher"
+                    },
+                    {
+                      "kind": "pane",
+                      "id": "p5f-nzncyk",
+                      "widget": "filesystem"
+                    }
+                  ],
+                  "sizes": [
+                    0.5,
+                    0.5
+                  ]
+                }
+              ],
+              "sizes": [
+                0.74,
+                0.26
+              ]
+            },
+            {
+              "kind": "split",
+              "id": "s5m-2bwugu",
+              "direction": "column",
+              "children": [
+                {
+                  "kind": "pane",
+                  "id": "p5i-qaoibx",
+                  "widget": "globe"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p5j-8j3e40",
+                  "widget": "markets"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p5k-7r6dwo",
+                  "widget": "weather"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p5l-3eo5wg",
+                  "widget": "calendar"
+                }
+              ],
+              "sizes": [
+                0.3,
+                0.25,
+                0.22,
+                0.23
+              ]
+            }
+          ],
+          "sizes": [
+            0.18,
+            0.64,
+            0.18
+          ]
+        }
+      },
+      "preset": "standard"
+    },
+    {
+      "id": "bv463n2n",
+      "name": "network",
+      "tree": {
+        "version": 1,
+        "root": {
+          "kind": "split",
+          "id": "s13-wtl0m3",
+          "direction": "row",
+          "children": [
+            {
+              "kind": "split",
+              "id": "s12-qxbhke",
+              "direction": "column",
+              "children": [
+                {
+                  "kind": "pane",
+                  "id": "pu-g5ix97",
+                  "widget": "clock"
+                },
+                {
+                  "kind": "pane",
+                  "id": "pv-ctwu6p",
+                  "widget": "sysinfo"
+                },
+                {
+                  "kind": "pane",
+                  "id": "pw-qs5w24",
+                  "widget": "cpu"
+                },
+                {
+                  "kind": "pane",
+                  "id": "px-fp3hcb",
+                  "widget": "memory"
+                },
+                {
+                  "kind": "pane",
+                  "id": "py-92jhr9",
+                  "widget": "disk"
+                },
+                {
+                  "kind": "pane",
+                  "id": "pz-777d3a",
+                  "widget": "toplist"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p10-7yye9p",
+                  "widget": "netstat"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p11-28eh6h",
+                  "widget": "throughput"
+                }
+              ],
+              "sizes": [
+                0.085,
+                0.13,
+                0.165,
+                0.12,
+                0.116,
+                0.164,
+                0.055,
+                0.165
+              ]
+            },
+            {
+              "kind": "split",
+              "id": "sq-t5tpct",
+              "direction": "column",
+              "children": [
+                {
+                  "kind": "pane",
+                  "id": "po-17s7nv",
+                  "widget": "globe"
+                },
+                {
+                  "kind": "pane",
+                  "id": "pp-2nbh6x",
+                  "widget": "connections"
+                }
+              ],
+              "sizes": [
+                0.6666666666666666,
+                0.3333333333333333
+              ]
+            },
+            {
+              "kind": "split",
+              "id": "st-g44tr9",
+              "direction": "column",
+              "children": [
+                {
+                  "kind": "pane",
+                  "id": "pr-1r1cl6",
+                  "widget": "wifi"
+                },
+                {
+                  "kind": "pane",
+                  "id": "ps-a7lpa2",
+                  "widget": "ethernet"
+                }
+              ],
+              "sizes": [
+                0.5,
+                0.5
+              ]
+            }
+          ],
+          "sizes": [
+            0.18,
+            0.492,
+            0.32800000000000007
+          ]
+        }
+      },
+      "preset": "network"
+    },
+    {
+      "id": "s2gtwajd",
+      "name": "earth",
+      "tree": {
+        "version": 1,
+        "root": {
+          "kind": "split",
+          "id": "s1m-aofghl",
+          "direction": "row",
+          "children": [
+            {
+              "kind": "split",
+              "id": "s1l-lbwluc",
+              "direction": "column",
+              "children": [
+                {
+                  "kind": "pane",
+                  "id": "p1d-d23c6b",
+                  "widget": "clock"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p1e-2t3em0",
+                  "widget": "sysinfo"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p1f-uv1qj3",
+                  "widget": "cpu"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p1g-gqa62o",
+                  "widget": "memory"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p1h-a4lbxo",
+                  "widget": "disk"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p1i-b58ig3",
+                  "widget": "toplist"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p1j-12lxal",
+                  "widget": "netstat"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p1k-z7xqla",
+                  "widget": "throughput"
+                }
+              ],
+              "sizes": [
+                0.085,
+                0.13,
+                0.165,
+                0.12,
+                0.116,
+                0.164,
+                0.055,
+                0.165
+              ]
+            },
+            {
+              "kind": "split",
+              "id": "s18-e63lz6",
+              "direction": "column",
+              "children": [
+                {
+                  "kind": "tabs",
+                  "id": "t16-9g3sjz",
+                  "children": [
+                    {
+                      "kind": "pane",
+                      "id": "p14-4p37om",
+                      "widget": "orbit"
+                    },
+                    {
+                      "kind": "pane",
+                      "id": "p15-043y37",
+                      "widget": "sky"
+                    }
+                  ],
+                  "activeIndex": 0
+                },
+                {
+                  "kind": "pane",
+                  "id": "p17-ulqyft",
+                  "widget": "terminal",
+                  "state": {
+                    "cwd": "@HOME@"
+                  }
+                }
+              ],
+              "sizes": [
+                0.74,
+                0.26
+              ]
+            },
+            {
+              "kind": "split",
+              "id": "s1c-j0crw1",
+              "direction": "column",
+              "children": [
+                {
+                  "kind": "pane",
+                  "id": "p19-yaln58",
+                  "widget": "globe"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p1a-t5s73f",
+                  "widget": "quakes"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p1b-brp1gi",
+                  "widget": "weather"
+                }
+              ],
+              "sizes": [
+                0.34,
+                0.36,
+                0.3
+              ]
+            }
+          ],
+          "sizes": [
+            0.18,
+            0.61992,
+            0.20008
+          ]
+        }
+      },
+      "preset": "earth"
+    },
+    {
+      "id": "u40a8262",
+      "name": "dev",
+      "tree": {
+        "version": 1,
+        "root": {
+          "kind": "split",
+          "id": "s29-79se6f",
+          "direction": "row",
+          "children": [
+            {
+              "kind": "split",
+              "id": "s28-zqersk",
+              "direction": "column",
+              "children": [
+                {
+                  "kind": "pane",
+                  "id": "p20-kdkykk",
+                  "widget": "clock"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p21-8ooj05",
+                  "widget": "sysinfo"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p22-c7fjoo",
+                  "widget": "cpu",
+                  "state": {
+                    "view": "bars"
+                  }
+                },
+                {
+                  "kind": "pane",
+                  "id": "p23-t7y6gf",
+                  "widget": "memory"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p24-7bnmhp",
+                  "widget": "disk"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p25-gmw0i7",
+                  "widget": "toplist"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p26-pttnjq",
+                  "widget": "netstat"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p27-souijl",
+                  "widget": "throughput"
+                }
+              ],
+              "sizes": [
+                0.085,
+                0.13,
+                0.165,
+                0.12,
+                0.116,
+                0.164,
+                0.055,
+                0.165
+              ]
+            },
+            {
+              "kind": "split",
+              "id": "s1v-466vmd",
+              "direction": "column",
+              "children": [
+                {
+                  "kind": "pane",
+                  "id": "p1n-bqzwe5",
+                  "widget": "agents",
+                  "state": {
+                    "open": "b748f4a4-d9c6-4c73-84a4-6932a87bb184",
+                    "file": null
+                  }
+                },
+                {
+                  "kind": "tabs",
+                  "id": "t1q-k6uflk",
+                  "children": [
+                    {
+                      "kind": "pane",
+                      "id": "p1o-ypsq3d",
+                      "widget": "docker"
+                    },
+                    {
+                      "kind": "pane",
+                      "id": "p1p-822jly",
+                      "widget": "terminal",
+                      "state": {
+                        "cwd": "@HOME@"
+                      }
+                    }
+                  ],
+                  "activeIndex": 1
+                },
+                {
+                  "kind": "tabs",
+                  "id": "t1u-n1mdxk",
+                  "children": [
+                    {
+                      "kind": "pane",
+                      "id": "p1r-421owd",
+                      "widget": "clipboard"
+                    },
+                    {
+                      "kind": "pane",
+                      "id": "p1s-te4iui",
+                      "widget": "timer",
+                      "state": {
+                        "mode": "timer",
+                        "stopwatch": {
+                          "running": false,
+                          "startedAt": 0,
+                          "accumulatedMs": 0,
+                          "laps": []
+                        },
+                        "timers": [
+                          {
+                            "id": "timer-1",
+                            "durationMs": 300000,
+                            "running": false,
+                            "startedAt": 0,
+                            "accumulatedMs": 0,
+                            "rang": false
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "kind": "pane",
+                      "id": "p1t-qi4f3v",
+                      "widget": "terminal",
+                      "state": {
+                        "cwd": "@HOME@"
+                      }
+                    }
+                  ],
+                  "activeIndex": 0
+                }
+              ],
+              "sizes": [
+                0.26957367482574157,
+                0.34503833091499986,
+                0.38538799425925857
+              ]
+            },
+            {
+              "kind": "split",
+              "id": "slu-5bf1us",
+              "direction": "column",
+              "children": [
+                {
+                  "kind": "tabs",
+                  "id": "thp-g24djk",
+                  "children": [
+                    {
+                      "kind": "pane",
+                      "id": "p5o-xz1ik5",
+                      "widget": "git",
+                      "state": {
+                        "repo": "9ff4abb9f192c0f1",
+                        "chosen": null,
+                        "commit": "90c4b85974b4d2cede1a52e18c5d987474ddd9ee",
+                        "listWidth": 0.4294464139623671
+                      }
+                    },
+                    {
+                      "kind": "pane",
+                      "id": "p1w-q6u91u",
+                      "widget": "git",
+                      "state": {
+                        "repo": "e7d1e159788b900a",
+                        "chosen": null,
+                        "commit": "ab1aaa7c5771c41b8d1a1acd82ae6a09698f4b0f",
+                        "listWidth": 0.5327864666453879,
+                        "split": false,
+                        "graph": "all"
+                      }
+                    },
+                    {
+                      "kind": "pane",
+                      "id": "pk7-pqizh9",
+                      "widget": "git",
+                      "state": {
+                        "repo": "7ec129ff0c4b8eeb",
+                        "chosen": null,
+                        "commit": "1dcd5c0f5293e830056a58c20ae655f8ffe40e7c"
+                      }
+                    },
+                    {
+                      "kind": "pane",
+                      "id": "pk8-3bltvi",
+                      "widget": "git",
+                      "state": {
+                        "repo": "14de0caa7e81ef6d",
+                        "chosen": null,
+                        "commit": "28188a0c0069c76eee81328c04f057a08944317a"
+                      }
+                    }
+                  ],
+                  "activeIndex": 0
+                },
+                {
+                  "kind": "pane",
+                  "id": "pk9-tke5qj",
+                  "widget": "git",
+                  "state": {
+                    "repo": "9aeb80b9eb94c89b",
+                    "chosen": null,
+                    "commit": "951641e327fc6e2f02c0138759f4a5af90d85244",
+                    "listWidth": 0.43302954499357715
+                  }
+                }
+              ],
+              "sizes": [
+                0.5,
+                0.5
+              ]
+            }
+          ],
+          "sizes": [
+            0.21291881183121342,
+            0.297765803553402,
+            0.4893153846153847
+          ]
+        }
+      },
+      "preset": "dev"
+    },
+    {
+      "id": "8xwzktlt",
+      "name": "media",
+      "tree": {
+        "version": 1,
+        "root": {
+          "kind": "split",
+          "id": "s2s-80qj4i",
+          "direction": "row",
+          "children": [
+            {
+              "kind": "split",
+              "id": "s2r-63zi4g",
+              "direction": "column",
+              "children": [
+                {
+                  "kind": "pane",
+                  "id": "p2j-jrpbbc",
+                  "widget": "clock"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p2k-kxcjjq",
+                  "widget": "sysinfo"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p2l-1hbnzw",
+                  "widget": "cpu"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p2m-niz7b9",
+                  "widget": "memory"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p2n-f0uohq",
+                  "widget": "disk"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p2o-ym6l4t",
+                  "widget": "toplist"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p2p-3na35k",
+                  "widget": "netstat"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p2q-xsbzch",
+                  "widget": "throughput"
+                }
+              ],
+              "sizes": [
+                0.085,
+                0.13,
+                0.165,
+                0.12,
+                0.116,
+                0.164,
+                0.055,
+                0.165
+              ]
+            },
+            {
+              "kind": "split",
+              "id": "s2f-zlyifz",
+              "direction": "column",
+              "children": [
+                {
+                  "kind": "pane",
+                  "id": "p2a-gvur6m",
+                  "widget": "web.youtubetv",
+                  "state": {
+                    "url": "https://www.youtube.com/tv#/"
+                  }
+                },
+                {
+                  "kind": "split",
+                  "id": "s2e-nejce6",
+                  "direction": "row",
+                  "children": [
+                    {
+                      "kind": "pane",
+                      "id": "p2b-3kuqcw",
+                      "widget": "nowplaying"
+                    },
+                    {
+                      "kind": "pane",
+                      "id": "p2c-sgmi56",
+                      "widget": "spectrum"
+                    },
+                    {
+                      "kind": "pane",
+                      "id": "p2d-od2j1q",
+                      "widget": "mixer"
+                    }
+                  ],
+                  "sizes": [
+                    0.32,
+                    0.44,
+                    0.24
+                  ]
+                }
+              ],
+              "sizes": [
+                0.62,
+                0.38
+              ]
+            },
+            {
+              "kind": "tabs",
+              "id": "t2i-v5ae1n",
+              "children": [
+                {
+                  "kind": "pane",
+                  "id": "p2g-6a1v7m",
+                  "widget": "web.x",
+                  "state": {
+                    "url": "https://x.com/"
+                  }
+                },
+                {
+                  "kind": "pane",
+                  "id": "p2h-yrm3mf",
+                  "widget": "rss"
+                }
+              ],
+              "activeIndex": 0
+            }
+          ],
+          "sizes": [
+            0.18,
+            0.5699,
+            0.2501
+          ]
+        }
+      },
+      "preset": "media"
+    },
+    {
+      "id": "uze8zf05",
+      "name": "desk",
+      "tree": {
+        "version": 1,
+        "root": {
+          "kind": "split",
+          "id": "s3f-8lyrbv",
+          "direction": "row",
+          "children": [
+            {
+              "kind": "split",
+              "id": "s3e-bc75lv",
+              "direction": "column",
+              "children": [
+                {
+                  "kind": "pane",
+                  "id": "p36-6pta0v",
+                  "widget": "clock"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p37-xn6m8h",
+                  "widget": "sysinfo"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p38-krb7xn",
+                  "widget": "cpu"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p39-ivuv89",
+                  "widget": "memory"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p3a-1kxprh",
+                  "widget": "disk"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p3b-byo1vt",
+                  "widget": "toplist"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p3c-uoduih",
+                  "widget": "netstat"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p3d-7s615j",
+                  "widget": "throughput"
+                }
+              ],
+              "sizes": [
+                0.085,
+                0.13,
+                0.165,
+                0.12,
+                0.116,
+                0.164,
+                0.055,
+                0.165
+              ]
+            },
+            {
+              "kind": "split",
+              "id": "s2x-fu2mja",
+              "direction": "column",
+              "children": [
+                {
+                  "kind": "pane",
+                  "id": "p2t-19ohu4",
+                  "widget": "notes"
+                },
+                {
+                  "kind": "split",
+                  "id": "s2w-y39xv7",
+                  "direction": "row",
+                  "children": [
+                    {
+                      "kind": "pane",
+                      "id": "p2u-4lz8vu",
+                      "widget": "timer",
+                      "state": {
+                        "mode": "stopwatch",
+                        "stopwatch": {
+                          "running": false,
+                          "startedAt": 0,
+                          "accumulatedMs": 0,
+                          "laps": []
+                        },
+                        "timers": [
+                          {
+                            "id": "timer-1",
+                            "durationMs": 300000,
+                            "running": false,
+                            "startedAt": 0,
+                            "accumulatedMs": 0,
+                            "rang": false
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "kind": "pane",
+                      "id": "p2v-f3vv01",
+                      "widget": "calc"
+                    }
+                  ],
+                  "sizes": [
+                    0.5,
+                    0.5
+                  ]
+                }
+              ],
+              "sizes": [
+                0.62,
+                0.38
+              ]
+            },
+            {
+              "kind": "split",
+              "id": "s30-8ygwy9",
+              "direction": "column",
+              "children": [
+                {
+                  "kind": "pane",
+                  "id": "p2y-vhbcai",
+                  "widget": "todo"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p2z-po6349",
+                  "widget": "clipboard"
+                }
+              ],
+              "sizes": [
+                0.55,
+                0.45
+              ]
+            },
+            {
+              "kind": "split",
+              "id": "s35-pwa08r",
+              "direction": "column",
+              "children": [
+                {
+                  "kind": "pane",
+                  "id": "p31-yfuhor",
+                  "widget": "calendar"
+                },
+                {
+                  "kind": "tabs",
+                  "id": "t34-3masjr",
+                  "children": [
+                    {
+                      "kind": "pane",
+                      "id": "p32-wcrq0m",
+                      "widget": "utility"
+                    },
+                    {
+                      "kind": "pane",
+                      "id": "p33-td8lno",
+                      "widget": "elec16",
+                      "state": {
+                        "panel": false,
+                        "unit": "u2"
+                      }
+                    }
+                  ],
+                  "activeIndex": 0
+                }
+              ],
+              "sizes": [
+                0.33,
+                0.67
+              ]
+            }
+          ],
+          "sizes": [
+            0.18,
+            0.31160000000000004,
+            0.25420000000000004,
+            0.25420000000000004
+          ]
+        }
+      },
+      "preset": "desk"
+    },
+    {
+      "id": "9o1zyn9i",
+      "name": "ai",
+      "tree": {
+        "version": 1,
+        "root": {
+          "kind": "split",
+          "id": "s3v-7l80tu",
+          "direction": "row",
+          "children": [
+            {
+              "kind": "split",
+              "id": "s3u-dvb9gr",
+              "direction": "column",
+              "children": [
+                {
+                  "kind": "pane",
+                  "id": "p3m-2vtgao",
+                  "widget": "clock"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p3n-iocbx6",
+                  "widget": "sysinfo"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p3o-rge7oo",
+                  "widget": "cpu"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p3p-kf3gb2",
+                  "widget": "memory"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p3q-gem0wk",
+                  "widget": "disk"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p3r-vmhg8n",
+                  "widget": "toplist"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p3s-83ak2o",
+                  "widget": "netstat"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p3t-xez7kr",
+                  "widget": "throughput"
+                }
+              ],
+              "sizes": [
+                0.085,
+                0.13,
+                0.165,
+                0.12,
+                0.116,
+                0.164,
+                0.055,
+                0.165
+              ]
+            },
+            {
+              "kind": "split",
+              "id": "s3i-w26w94",
+              "direction": "column",
+              "children": [
+                {
+                  "kind": "pane",
+                  "id": "p3g-8qf1ko",
+                  "widget": "aichat"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p3h-z5sox0",
+                  "widget": "translate"
+                }
+              ],
+              "sizes": [
+                0.5,
+                0.5
+              ]
+            },
+            {
+              "kind": "split",
+              "id": "s3l-7p4n7y",
+              "direction": "column",
+              "children": [
+                {
+                  "kind": "pane",
+                  "id": "p3j-v5xr8y",
+                  "widget": "elec"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p3k-o5yykh",
+                  "widget": "gpu"
+                }
+              ],
+              "sizes": [
+                0.74,
+                0.26
+              ]
+            }
+          ],
+          "sizes": [
+            0.18,
+            0.36900000000000005,
+            0.45100000000000007
+          ]
+        }
+      },
+      "preset": "ai"
+    },
+    {
+      "id": "uuzva8jb",
+      "name": "cockpit",
+      "tree": {
+        "version": 1,
+        "root": {
+          "kind": "split",
+          "id": "s44-4gu57w",
+          "direction": "row",
+          "children": [
+            {
+              "kind": "split",
+              "id": "s3y-ld9hhh",
+              "direction": "column",
+              "children": [
+                {
+                  "kind": "pane",
+                  "id": "p3w-3ujkok",
+                  "widget": "cluster"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p3x-x5wh8i",
+                  "widget": "terminal",
+                  "state": {
+                    "cwd": "@HOME@"
+                  }
+                }
+              ],
+              "sizes": [
+                0.75,
+                0.25
+              ]
+            },
+            {
+              "kind": "split",
+              "id": "s43-p7mbck",
+              "direction": "column",
+              "children": [
+                {
+                  "kind": "pane",
+                  "id": "p3z-jjbvg4",
+                  "widget": "wifi"
+                },
+                {
+                  "kind": "tabs",
+                  "id": "t42-zllaze",
+                  "children": [
+                    {
+                      "kind": "pane",
+                      "id": "p40-2ufjrc",
+                      "widget": "ethernet"
+                    },
+                    {
+                      "kind": "pane",
+                      "id": "p41-we4a7y",
+                      "widget": "battery"
+                    }
+                  ],
+                  "activeIndex": 0
+                }
+              ],
+              "sizes": [
+                0.5,
+                0.5
+              ]
+            }
+          ],
+          "sizes": [
+            0.7,
+            0.3
+          ]
+        }
+      },
+      "preset": "cockpit"
+    },
+    {
+      "id": "772z5tn4",
+      "name": "retro",
+      "tree": {
+        "version": 1,
+        "root": {
+          "kind": "split",
+          "id": "s4k-mf5yud",
+          "direction": "row",
+          "children": [
+            {
+              "kind": "split",
+              "id": "s4j-vbgo0p",
+              "direction": "column",
+              "children": [
+                {
+                  "kind": "pane",
+                  "id": "p4b-tibu8n",
+                  "widget": "clock"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p4c-ghnr8r",
+                  "widget": "sysinfo"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p4d-n1o7jk",
+                  "widget": "cpu"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p4e-j5n9tn",
+                  "widget": "memory"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p4f-twmgjs",
+                  "widget": "disk"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p4g-19pdi0",
+                  "widget": "toplist"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p4h-aj063y",
+                  "widget": "netstat"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p4i-paflpt",
+                  "widget": "throughput"
+                }
+              ],
+              "sizes": [
+                0.085,
+                0.13,
+                0.165,
+                0.12,
+                0.116,
+                0.164,
+                0.055,
+                0.165
+              ]
+            },
+            {
+              "kind": "split",
+              "id": "s4a-ufpf4b",
+              "direction": "column",
+              "children": [
+                {
+                  "kind": "tabs",
+                  "id": "t48-3bo0af",
+                  "children": [
+                    {
+                      "kind": "pane",
+                      "id": "p45-qk8paw",
+                      "widget": "elec16",
+                      "state": {
+                        "unit": "u1"
+                      }
+                    },
+                    {
+                      "kind": "pane",
+                      "id": "p46-b5fr7x",
+                      "widget": "elec16",
+                      "state": {
+                        "panel": false,
+                        "unit": "u3"
+                      }
+                    },
+                    {
+                      "kind": "pane",
+                      "id": "p47-i9ln17",
+                      "widget": "chip8"
+                    }
+                  ],
+                  "activeIndex": 0
+                },
+                {
+                  "kind": "pane",
+                  "id": "p49-lb30za",
+                  "widget": "spectrum",
+                  "state": {
+                    "bands": 16
+                  }
+                }
+              ],
+              "sizes": [
+                0.74,
+                0.26
+              ]
+            }
+          ],
+          "sizes": [
+            0.18,
+            0.8200000000000001
+          ]
+        }
+      },
+      "preset": "retro"
+    },
+    {
+      "id": "mskp3psy",
+      "name": "cloud",
+      "tree": {
+        "version": 1,
+        "root": {
+          "kind": "split",
+          "id": "s50-4nvwgs",
+          "direction": "row",
+          "children": [
+            {
+              "kind": "split",
+              "id": "s4z-2qbuu7",
+              "direction": "column",
+              "children": [
+                {
+                  "kind": "pane",
+                  "id": "p4r-5be0o6",
+                  "widget": "clock"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p4s-44m9nr",
+                  "widget": "sysinfo"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p4t-j5arwm",
+                  "widget": "cpu"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p4u-bd3fbr",
+                  "widget": "memory"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p4v-gwqgi7",
+                  "widget": "disk"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p4w-g9l2ez",
+                  "widget": "toplist"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p4x-h45hdj",
+                  "widget": "netstat"
+                },
+                {
+                  "kind": "pane",
+                  "id": "p4y-rutmgh",
+                  "widget": "throughput"
+                }
+              ],
+              "sizes": [
+                0.085,
+                0.13,
+                0.165,
+                0.12,
+                0.116,
+                0.164,
+                0.055,
+                0.165
+              ]
+            },
+            {
+              "kind": "pane",
+              "id": "p4l-2qmhfs",
+              "widget": "aws"
+            },
+            {
+              "kind": "split",
+              "id": "s4q-sz46ea",
+              "direction": "column",
+              "children": [
+                {
+                  "kind": "pane",
+                  "id": "p4m-7bhog9",
+                  "widget": "github"
+                },
+                {
+                  "kind": "tabs",
+                  "id": "t4p-uw7rsm",
+                  "children": [
+                    {
+                      "kind": "pane",
+                      "id": "p4n-gpgqou",
+                      "widget": "terminal"
+                    },
+                    {
+                      "kind": "pane",
+                      "id": "p4o-ru0ych",
+                      "widget": "logwatch"
+                    }
+                  ],
+                  "activeIndex": 0
+                }
+              ],
+              "sizes": [
+                0.62,
+                0.38
+              ]
+            }
+          ],
+          "sizes": [
+            0.18,
+            0.4756,
+            0.34440000000000004
+          ]
+        }
+      },
+      "preset": "cloud"
+    },
+    {
+      "id": "rojqcysu",
+      "name": "blank",
+      "tree": {
+        "version": 1,
+        "root": {
+          "kind": "split",
+          "id": "empty",
+          "direction": "row",
+          "children": [],
+          "sizes": []
+        }
+      },
+      "preset": "blank"
+    }
+  ],
+  "active": "s2gtwajd"
+}

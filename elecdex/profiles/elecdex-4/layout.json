@@ -1,0 +1,114 @@
+{
+  "version": 1,
+  "root": {
+    "kind": "split",
+    "id": "s13-wtl0m3",
+    "direction": "row",
+    "children": [
+      {
+        "kind": "split",
+        "id": "s9o-zirpnd",
+        "direction": "column",
+        "children": [
+          {
+            "kind": "pane",
+            "id": "p9a-9v4420",
+            "widget": "clock"
+          },
+          {
+            "kind": "pane",
+            "id": "p9p-9k40le",
+            "widget": "sysinfo"
+          },
+          {
+            "kind": "pane",
+            "id": "pa5-7kzq8l",
+            "widget": "cpu",
+            "state": {
+              "view": "bars"
+            }
+          },
+          {
+            "kind": "pane",
+            "id": "pa7-mzzks1",
+            "widget": "memory"
+          },
+          {
+            "kind": "pane",
+            "id": "pab-tlqnvs",
+            "widget": "disk"
+          },
+          {
+            "kind": "pane",
+            "id": "pad-81h6rr",
+            "widget": "toplist"
+          },
+          {
+            "kind": "pane",
+            "id": "p11-28eh6h",
+            "widget": "throughput"
+          }
+        ],
+        "sizes": [
+          0.08852595966528706,
+          0.12176749440632939,
+          0.17836168072657585,
+          0.12794140564126538,
+          0.11152142414265301,
+          0.19275933516779806,
+          0.1791227002500913
+        ]
+      },
+      {
+        "kind": "split",
+        "id": "sq-t5tpct",
+        "direction": "column",
+        "children": [
+          {
+            "kind": "pane",
+            "id": "po-17s7nv",
+            "widget": "globe"
+          },
+          {
+            "kind": "pane",
+            "id": "pp-2nbh6x",
+            "widget": "connections",
+            "state": {
+              "view": "active"
+            }
+          }
+        ],
+        "sizes": [
+          0.6904328846853401,
+          0.3095671153146599
+        ]
+      },
+      {
+        "kind": "split",
+        "id": "st-g44tr9",
+        "direction": "column",
+        "children": [
+          {
+            "kind": "pane",
+            "id": "pr-1r1cl6",
+            "widget": "wifi"
+          },
+          {
+            "kind": "pane",
+            "id": "ps-a7lpa2",
+            "widget": "ethernet"
+          }
+        ],
+        "sizes": [
+          0.5,
+          0.5
+        ]
+      }
+    ],
+    "sizes": [
+      0.21595375392444113,
+      0.5004579912726153,
+      0.2835882548029436
+    ]
+  }
+}

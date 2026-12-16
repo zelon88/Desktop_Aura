@@ -269,19 +269,29 @@ The windows open from the left, a quarter of a second apart
 
 - **Separate windows:** pick a layout or theme in one window and the others
   don't change. Opening elecdex from the menu brings up the one on monitor 3.
-- **New profiles** start as a copy of elecdex's own settings, theme and saved
-  layouts. Sign-ins and API keys aren't copied: enter them again in the window
-  that needs them. The GitHub, AWS and earthquake notifications are off in the
-  copies, so each alert pops up once, not once per window.
+- **Saved copies:** `./setup.sh --save-profile` copies each monitor's
+  settings, saved layouts and current layout into `elecdex/profiles/` here;
+  commit them to keep them (`~/.config/elecdex-monitors.py --save` saves only
+  elecdex). A profile that is missing, on a new machine or because you deleted
+  its folder, is made from its saved copy, elecdex's own included. Your home
+  folder is written as `@HOME@` in them and filled back in. Sign-ins and API
+  keys aren't in them. The installed launcher reads them from this repo's
+  folder, so run `./setup.sh --user` again if you move the repo.
+- **New profiles** without a saved copy start as a copy of elecdex's own
+  settings, theme and saved layouts. Sign-ins and API keys aren't copied:
+  enter them again in the window that needs them. The GitHub, AWS and
+  earthquake notifications are off in the copies, so each alert pops up once,
+  not once per window.
 - **Which monitor gets what:** monitors are counted from the left, the way
   elecdex's own `--monitor=N` counts them. Edit `SCREENS` in
   `elecdex/elecdex-monitors.py` and run `./setup.sh --user`. The layout only
-  matters when a profile is first made. To start a profile over, close its
-  window, delete its folder and run `~/.config/elecdex-monitors.py`.
+  matters when a profile without a saved copy is first made. To put a profile
+  back the way it was saved, close its window, delete its folder and run
+  `~/.config/elecdex-monitors.py`. Without a saved copy, that starts it over.
 - **Missing monitors** are skipped. Otherwise elecdex would put that window on
   top of the one on the primary monitor.
-- `~/.config/elecdex-monitors.py --list` shows the monitors and which profiles
-  are open.
+- `~/.config/elecdex-monitors.py --list` shows the monitors, which profiles
+  are open and which have saved copies.
 - In a Wayland session elecdex can't choose a monitor, so only its own profile
   opens there.
 
@@ -333,7 +343,7 @@ In order, it:
 |---|---|
 | `--user` | only steps 7–11, with no sudo. Use it after a `git pull`, or after editing `ckb-monitor.py` or `elecdex-monitors.py`. |
 | `--profile` | replaces your ckb-next profile and OpenRGB settings with the repo's (yours are backed up next to them). ckb-next is closed and restarted for it; quit OpenRGB first. |
-| `--save-profile` | copies your current ckb-next profile and OpenRGB settings into the repo, so you can commit them |
+| `--save-profile` | copies your current ckb-next profile, OpenRGB settings and each monitor's elecdex settings and layouts into the repo, so you can commit them |
 
 ## Day to day
 
@@ -356,7 +366,8 @@ systemctl --user disable Desktop-Aura     # don't start at login
   `--no-mic` there leaves the microphones alone.
 - **Change the meters or the case lighting:** edit `ckb-monitor.py` here, then
   run `./setup.sh --user`.
-- **Keep lighting changes:** run `./setup.sh --save-profile` and commit.
+- **Keep lighting or elecdex changes:** run `./setup.sh --save-profile` and
+  commit.
 - **Reopen elecdex windows you closed:** `~/.config/elecdex-monitors.py`. It
   opens only the ones that are closed.
 - **Stop autostarting ckb-next, OpenRGB or elecdex:** delete its file in
@@ -410,7 +421,8 @@ systemctl --user disable Desktop-Aura     # don't start at login
 | `autostart/ckb-next.autostart.desktop` | `~/.config/autostart/` (only if missing; otherwise the tray line is appended) |
 | `autostart/desktop-aura-openrgb.desktop` | `~/.config/autostart/` (unless OpenRGB's own Start at Login is on) |
 | `autostart/elecdex.desktop` | `~/.config/autostart/`, with your home folder filled in |
-| `elecdex/elecdex-monitors.py` | `~/.config/elecdex-monitors.py` |
+| `elecdex/elecdex-monitors.py` | `~/.config/elecdex-monitors.py`, with the path of `elecdex/profiles/` filled in |
+| `elecdex/profiles/` | not installed: the launcher makes a missing elecdex profile from its saved copy here |
 | `ckb-next/ckb-next.conf` | `~/.config/ckb-next/` (only if missing, or with `--profile`) |
 | `ckb-next/aura-profile.py` | not installed: `setup.sh` runs it to set up the Desktop-Aura profile |
 | `openrgb/OpenRGB.json`, `openrgb/Configuration.json` | `~/.config/OpenRGB/` (only if missing, or with `--profile`) |
@@ -421,7 +433,8 @@ systemctl --user disable Desktop-Aura     # don't start at login
 `ckb-next/ckb-next.conf` is keyed by the keyboard's serial number, so it applies
 to the same keyboard on any machine. That serial is visible to anyone who can
 see this repo, and so are the motherboard controller's serial and USB location
-in `openrgb/Configuration.json`.
+in `openrgb/Configuration.json` and the web pages in your elecdex layouts
+(`elecdex/profiles/`).
 
 ## Credits
 
