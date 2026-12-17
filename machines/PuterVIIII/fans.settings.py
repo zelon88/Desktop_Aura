@@ -48,7 +48,9 @@ FANS = {
                             "gpu": [(50, 25), (65, 45), (75, 70), (83, 100)],
                             "case": [(38, 25), (44, 55), (50, 100)],
                             "vrm": [(75, 25), (95, 100)]}},
-    # The chipset's own small fan: it follows the chipset alone.
-    "PCH_FAN": {"chip": "it8688_4008090b", "pwm": 4, "min": 30,
-                "curves": {"chipset": [(50, 30), (60, 45), (68, 70), (75, 100)]}},
+    # The chipset's own small fan: it follows the chipset alone. It whines
+    # when fast, and the BIOS keeps it near 18% at a 52°C chipset, so it
+    # starts there (calibrated: it turns down to 10%).
+    "PCH_FAN": {"chip": "it8688_4008090b", "pwm": 4, "min": 15,
+                "curves": {"chipset": [(52, 18), (60, 35), (68, 65), (75, 100)]}},
 }

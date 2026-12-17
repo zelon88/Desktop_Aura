@@ -208,6 +208,24 @@ def write_number(path, value):
         f.write(f"{int(value)}\n")
 
 
+def hand_back(pwm, enable, value=None):
+    """Put a fan's control (pwm, its sysfs path) back in mode enable, with
+    speed value if there is one. it87 refuses a speed (EBUSY) while the chip's
+    automatic control has the fan, so the speed goes in only in manual mode,
+    before the switch."""
+    try:
+        current = read_number(pwm + "_enable")
+    except (OSError, ValueError):
+        current = None
+    if value is not None and (current == MANUAL or enable == MANUAL):
+        if current != MANUAL:
+            write_number(pwm + "_enable", MANUAL)
+            current = MANUAL
+        write_number(pwm, value)
+    if current != enable:
+        write_number(pwm + "_enable", enable)
+
+
 class Nvidia:
     """The hottest NVIDIA GPU's temperature, through NVML (the driver's own library)."""
 
@@ -336,6 +354,9 @@ class Fan:
         self.minimum = float(spec.get("min", 20))
         self.maximum = float(spec.get("max", 100))
         stops = calibration.get(name, {}).get("stops_below")
+        # [(percent, rpm)] from --calibrate, highest first: to tell how fast
+        # the BIOS is running it, since its speed register means nothing then.
+        self.rpm_table = calibration.get(name, {}).get("rpm") or []
         if stops is not None:
             self.minimum = max(self.minimum, min(100.0, float(stops) + MIN_MARGIN))
         self.folder = None
@@ -371,10 +392,26 @@ class Fan:
             return None
 
     def current_percent(self):
+        """The speed it runs at, in percent. Under the BIOS's control the speed
+        register isn't what the fan gets, so it is estimated from the RPM with
+        the calibration (None without one)."""
+        if self.mode() not in (MANUAL, None):
+            return self.percent_for_rpm(self.rpm())
         try:
             return read_number(self.pwm_path()) * 100 / 255 if self.locate() else None
         except (OSError, ValueError):
             return None
+
+    def percent_for_rpm(self, rpm):
+        table = sorted((float(p), float(r)) for p, r in self.rpm_table if r > 0)
+        if rpm is None or len(table) < 2:
+            return None
+        if rpm <= table[0][1]:
+            return table[0][0]
+        for (p0, r0), (p1, r1) in zip(table, table[1:]):
+            if rpm <= r1:
+                return p0 + (p1 - p0) * (rpm - r0) / max(1.0, r1 - r0)
+        return 100.0
 
     def target(self, sensors, now, panic):
         """(percent the curves ask for, why)."""
@@ -420,8 +457,7 @@ class Fan:
     def restore(self):
         if self.original and self.locate():
             enable, pwm = self.original
-            write_number(self.pwm_path(), pwm)
-            write_number(self.pwm_path("_enable"), enable)
+            hand_back(self.pwm_path(), enable, pwm)
 
     def watch_stall(self, now):
         """Flag a fan that stopped turning though it should be."""
@@ -615,9 +651,7 @@ def restore(sysfs):
             continue
         pwm = os.path.join(folder, f"pwm{spec['pwm']}")
         try:
-            if "value" in saved:
-                write_number(pwm, saved["value"])
-            write_number(pwm + "_enable", saved.get("enable", AUTOMATIC))
+            hand_back(pwm, saved.get("enable", AUTOMATIC), saved.get("value"))
         except OSError as e:
             say(f"{name}: {e}")
     say("fans back under the BIOS's control")
@@ -656,8 +690,9 @@ def status(sysfs):
             continue
         target, why = fan.target(sensors, now, panic)
         rpm, current, mode = fan.rpm(), fan.current_percent(), fan.mode()
+        shown = "?" if current is None else f"{'~' if mode != MANUAL else ''}{current:.0f}%"
         print(f"  {fan.name:<10} {rpm if rpm is not None else '?':>6}  "
-              f"{current if current is None else round(current):>3}%  {target:>5.0f}%  "
+              f"{shown:>4}  {target:>5.0f}%  "
               f"{fan.minimum:>3.0f}%  {MODES.get(mode, mode)}   {why}")
     print()
     if live:
