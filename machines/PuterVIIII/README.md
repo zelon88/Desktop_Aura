@@ -2,8 +2,11 @@
 
 The machine Desktop-Aura was written on: Lubuntu 24.04 (X11, LXQt), a Ryzen
 CPU on a Gigabyte X570 AORUS ULTRA, an AMD Wraith Prism cooler, a GTX 1660 Ti
-(NVIDIA driver) and a GTX 670 (nouveau) driving four monitors, a Corsair K70
+(NVIDIA driver) and a GTX 670 (nouveau) driving five monitors, a Corsair K70
 RGB MK.2 (US) keyboard, two Samsung 980 PRO NVMe drives and a MegaRAID array.
+
+The two graphics cards have their own repo, [670_Setup](https://github.com/zelon88/670_Setup):
+the GTX 670 runs on nouveau, and the GTX 1660 Ti renders the 670's monitors too.
 
 ## The case lighting
 
@@ -72,6 +75,11 @@ the GTX 1660 Ti at 100%, so at its hottest the lights are red and pulsing.
 | 4 | `~/.config/elecdex-4` | the *cockpit* layout |
 | 5 | `~/.config/elecdex-5` | the *cloud* layout |
 
-Monitors 1 and 4 are on the GTX 670, 2 and 3 (the primary) on the GTX 1660
-Ti. There is no fifth monitor at the moment, so `elecdex-5` stays closed.
-`elecdex-right` is named from when there were three monitors.
+Monitors 1, 4 and 5 are on the GTX 670, and 2 and 3 (3 is the primary) are on
+the GTX 1660 Ti. `elecdex-right` is named from when there were three monitors.
+
+## The screensaver
+
+Codestream, after 10 minutes. In `xscreensaver-settings`, *Mode* is set to
+*Only One Screen Saver* with Codestream picked. There's no lock and no
+power saving, and each of the five monitors gets its own copy.
