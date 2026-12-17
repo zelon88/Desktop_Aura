@@ -16,8 +16,10 @@ Phases (about 11 minutes; --quick runs a quarter of each):
   GPU only   the CPU fans fall back, but the case fans hold for the GPU
   cool-down  the fans come down gently, without hunting
 
-The load stops at once if the CPU passes STOP_AT["cpu"] (or any sensor its
-STOP_AT line), if the fan service stops, or on q, Esc or Ctrl+C. It runs as
+The GPU load is eased to hold the GPU at GPU_TARGET and the CPU load paused
+at HOLD, under the panic lines, so every phase runs. The load stops at once if
+any sensor reaches its STOP_AT line, if the fan service stops, or on q, Esc or
+Ctrl+C. It runs as
 your user; the Desktop-Aura-fans service does the fan control, and this only
 watches it (/run/desktop-aura-fans/status.json) and the sensors.
 
@@ -48,10 +50,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 # Stop the load at these temperatures (°C), well before anything throttles.
 STOP_AT = {"cpu": 90, "gpu": 88, "vrm": 105, "chipset": 90}
-# Hold the load below these: pause it at the first number, go on at the second.
-# Under the panic lines, so every phase runs (a GTX 1660 Ti under this kernel
-# reaches its 87°C panic line in about 80 s).
-HOLD = {"cpu": (86, 82), "gpu": (85, 82)}
+# Hold the CPU load below these: pause it at the first number, go on at the second.
+HOLD = {"cpu": (86, 82)}
+# Ease the GPU load to hold the GPU here, under its panic line, so every phase
+# runs. A GPU's temperature follows its load within a second or two (a GTX
+# 1660 Ti jumps 6-7°C), too fast to pause and resume, so the load is throttled
+# smoothly instead: GPU_GAIN of load per °C, each second, and halved at GPU_CUT.
+GPU_TARGET, GPU_CUT, GPU_GAIN = 83, 86, 0.02
 
 PHASES = [
     # (title, seconds, CPU threads (None: all), GPU, what it shows)
@@ -171,9 +176,10 @@ def die_with_parent():
         pass
 
 
-def gpu_burn():
-    """Run the CUDA kernel back to back, each launch about 6 ms (so the
-    desktop, drawn by the same GPU, still gets its turns), until killed."""
+def gpu_burn(duty_file):
+    """Run the CUDA kernel, each launch about 6 ms (so the desktop, drawn by
+    the same GPU, still gets its turns), for the share of each 100 ms that
+    duty_file says (0 to 1), until killed."""
     die_with_parent()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     cuda = ctypes.CDLL("libcuda.so.1")
@@ -200,13 +206,26 @@ def gpu_burn():
                                  ctypes.cast(ctypes.byref(iters), ctypes.c_void_p))
     print(f"gpu-burn: {name.value.decode()}, {sms.value} SMs, {blocks}x{threads} threads", file=sys.stderr,
           flush=True)
+    duty, read_at = 1.0, 0.0
     while True:
-        start = time.perf_counter()
-        check(cuda.cuLaunchKernel(function, blocks, 1, 1, threads, 1, 1, 0, None, args, None), "launch")
-        check(cuda.cuCtxSynchronize(), "synchronize")
-        took = time.perf_counter() - start
-        if took > 0:  # aim for 6 ms a launch
-            iters.value = max(50, min(2_000_000, int(iters.value * (0.006 / took) ** 0.5)))
+        window = time.perf_counter()
+        if window - read_at >= 0.25:
+            read_at = window
+            try:
+                with open(duty_file) as f:
+                    duty = max(0.0, min(1.0, float(f.read())))
+            except (OSError, ValueError, TypeError):
+                duty = 1.0
+        while time.perf_counter() - window < 0.1 * duty:
+            start = time.perf_counter()
+            check(cuda.cuLaunchKernel(function, blocks, 1, 1, threads, 1, 1, 0, None, args, None), "launch")
+            check(cuda.cuCtxSynchronize(), "synchronize")
+            took = time.perf_counter() - start
+            if took > 0:  # aim for 6 ms a launch
+                iters.value = max(50, min(2_000_000, int(iters.value * (0.006 / took) ** 0.5)))
+        rest = 0.1 - (time.perf_counter() - window)
+        if rest > 0:
+            time.sleep(rest)
 
 
 CPU_WORKER = """
@@ -226,6 +245,8 @@ class Load:
         self.dry = dry
         self.paused = {"cpu": False, "gpu": False}
         self.pauses = {"cpu": 0, "gpu": 0}
+        self.gpu_duty = 1.0
+        self.duty_file = os.path.join(LOG_DIR, f".gpu-duty-{os.getpid()}")
         self.cpu = []
         self.gpu = None
         self.gpu_error = ""
@@ -242,7 +263,9 @@ class Load:
                                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                              stderr=subprocess.DEVNULL))
         if gpu and (self.gpu is None or self.gpu.poll() is not None) and not self.gpu_error:
-            self.gpu = subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), "--gpu-burn"],
+            self.write_duty(self.gpu_duty)
+            self.gpu = subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__),
+                                         "--gpu-burn", self.duty_file],
                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=self.log)
         elif not gpu and self.gpu is not None:
             self.gpu.kill()
@@ -251,6 +274,29 @@ class Load:
             self.paused["cpu"] = False
         if self.gpu is None:
             self.paused["gpu"] = False
+
+    def write_duty(self, duty):
+        self.gpu_duty = duty
+        try:
+            with open(self.duty_file + ".new", "w") as f:
+                f.write(f"{duty:.3f}")
+            os.replace(self.duty_file + ".new", self.duty_file)
+        except OSError:
+            pass
+
+    def regulate_gpu(self, temperature):
+        """Ease the GPU load to hold GPU_TARGET. True when it first eases off."""
+        if self.gpu is None or temperature is None:
+            return False
+        before = self.gpu_duty
+        if temperature >= GPU_CUT:
+            duty = before * 0.5
+        else:
+            duty = before + GPU_GAIN * (GPU_TARGET - temperature)
+        duty = max(0.05, min(1.0, duty))
+        if abs(duty - before) >= 0.005:
+            self.write_duty(duty)
+        return before >= 1.0 and duty < 1.0
 
     def hold(self, which, temperature):
         """Pause the CPU or GPU load above HOLD's first number, go on below its
@@ -282,6 +328,11 @@ class Load:
 
     def stop(self):
         self.set(0, False)
+        for path in (self.duty_file, self.duty_file + ".new"):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
 
 
 # ---------------------------------------------------------------------------
@@ -499,6 +550,7 @@ class Show:
         self.events = []
         self.reasons = {}
         self.pending = {}           # fan: (driver, samples it has held)
+        self.eased = False          # the GPU load has been eased off to hold GPU_TARGET
         self.panic = ""
         self.samples = []          # (t, phase, {sensor: raw}, {fan: (percent, rpm, reason)})
         self.stopped = ""          # why the load was stopped early
@@ -755,10 +807,8 @@ class Show:
                 line.add(f"  ·  {self.gpu['mhz']} MHz", MUTED)
             if "fan" in self.gpu:
                 line.add(f"  ·  its own fan {self.gpu['fan']}%", MUTED)
-            if self.load.paused["gpu"]:
-                line.add(f"  ·  LOAD HELD at {HOLD['gpu'][0]}°C", WARN)
-            elif self.load.pauses["gpu"]:
-                line.add(f"  ·  held {self.load.pauses['gpu']}× so far", MUTED)
+            if self.load.gpu is not None and self.load.gpu_duty < 1.0:
+                line.add(f"  ·  LOAD EASED to {self.load.gpu_duty:.0%} to hold {GPU_TARGET}°C", WARN)
         else:
             line.add("no NVML", MUTED)
         lines.append(line)
@@ -838,7 +888,12 @@ def run(args):
                     show.event(f"the fan service is running ({show.settings_path})", OK)
                     show.next_phase(now)
                 elif 0 <= show.phase_index < len(show.phases):
-                    for which in ("cpu", "gpu"):
+                    gpu_sensor = show.sensors.get("gpu")
+                    if show.load.regulate_gpu(gpu_sensor.raw if gpu_sensor else None) and not show.eased:
+                        show.eased = True
+                        show.event(f"GPU at {GPU_TARGET}°C: easing its load to hold it there, under the "
+                                   f"{show.af.PANIC.get('gpu', '?')}°C panic line", WARN)
+                    for which in ("cpu",):
                         sensor = show.sensors.get(which)
                         if show.load.hold(which, sensor.raw if sensor else None) and show.load.pauses[which] == 1:
                             high, low = HOLD[which]
@@ -891,11 +946,11 @@ def main():
     parser.add_argument("--quick", action="store_true", help="a 3-minute version")
     parser.add_argument("--no-gpu", action="store_true", help="CPU load only")
     parser.add_argument("--settings", metavar="FILE", help="the fan settings (default: the service's)")
-    parser.add_argument("--gpu-burn", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--gpu-burn", metavar="DUTY_FILE", help=argparse.SUPPRESS)
     parser.add_argument("--dry", action="store_true", help=argparse.SUPPRESS)  # no load: to test the display
     args = parser.parse_args()
     if args.gpu_burn:
-        gpu_burn()
+        gpu_burn(args.gpu_burn)
         return
     run(args)
 

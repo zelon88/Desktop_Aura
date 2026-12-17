@@ -464,7 +464,8 @@ then the GPU alone, then a cool-down) on a full-screen view of every
 temperature, each fan's speed, RPM and the sensor driving it, with a
 verdict at the end and a CSV of every second in
 `~/.cache/desktop-aura/fan-test/`. It holds the load just under the panic
-lines (`HOLD`), stops it outright at `STOP_AT`, and stops it if the fan
+lines (it eases the GPU load to hold the GPU at 83 °C, `GPU_TARGET`, and
+pauses the CPU load at `HOLD`), stops it outright at `STOP_AT`, and stops it if the fan
 service does; q stops it at any time. `--quick` runs a 3-minute version,
 `--no-gpu` the CPU only.
 
