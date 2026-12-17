@@ -19,9 +19,10 @@ SENSORS = {
     # can't be asked, the case fans go on following the rest (the card's
     # own fans still cool it).
     "gpu": {"nvidia": True, "optional": True},
-    # The GTX 670, through nouveau (the NVIDIA driver doesn't drive it).
+    # The GTX 670 (gpu2; gpu is the 1660 Ti), through nouveau (the NVIDIA
+    # driver doesn't drive it).
     # Optional: in a boot without nouveau the case fans go on without it.
-    "gtx670": {"chip": "nouveau", "input": "temp1", "optional": True},
+    "gpu2": {"chip": "nouveau", "input": "temp1", "optional": True},
     # The board's sensors (names from `sensors`, Gigabyte's labels).
     "case": {"chip": "it8688_4008090b", "input": "temp1"},      # System 1
     "vrm": {"chip": "it8688_4008090b", "input": "temp5"},       # VRM MOS
@@ -29,7 +30,7 @@ SENSORS = {
 }
 
 # Every fan runs flat out above any of these (°C).
-PANIC = {"cpu": 82, "gpu": 87, "gtx670": 88, "vrm": 100, "chipset": 85, "case": 55}
+PANIC = {"cpu": 82, "gpu": 87, "gpu2": 88, "vrm": 100, "chipset": 85, "case": 55}
 
 # The fan headers (pwmN = fanN on the IT8688E). The IT8792E's three headers
 # (SYS_FAN4, SYS_FAN5_PUMP, SYS_FAN6_PUMP) have nothing plugged in.
@@ -44,13 +45,13 @@ FANS = {
     "SYS_FAN1": {"chip": "it8688_4008090b", "pwm": 2, "min": 25,
                  "curves": {"cpu": [(50, 25), (70, 50), (80, 80)],
                             "gpu": [(50, 25), (65, 45), (75, 70), (83, 100)],
-                            "gtx670": [(55, 25), (70, 45), (80, 70), (87, 100)],
+                            "gpu2": [(55, 25), (70, 45), (80, 70), (87, 100)],
                             "case": [(38, 25), (44, 55), (50, 100)],
                             "vrm": [(75, 25), (95, 100)]}},
     "SYS_FAN2": {"chip": "it8688_4008090b", "pwm": 3, "min": 25,
                  "curves": {"cpu": [(50, 25), (70, 50), (80, 80)],
                             "gpu": [(50, 25), (65, 45), (75, 70), (83, 100)],
-                            "gtx670": [(55, 25), (70, 45), (80, 70), (87, 100)],
+                            "gpu2": [(55, 25), (70, 45), (80, 70), (87, 100)],
                             "case": [(38, 25), (44, 55), (50, 100)],
                             "vrm": [(75, 25), (95, 100)]}},
     # The chipset's own small fan: it follows the chipset alone. It whines
@@ -72,7 +73,7 @@ FANS = {
     # Optional: left out in a boot without nouveau. With nouveau but no
     # temperature from it, the fan runs flat out; without the 1660 Ti's, it
     # follows its own card alone.
-    "GTX670_FAN": {"chip": "nouveau", "pwm": 1, "min": 25, "optional": True,
-                   "curves": {"gtx670": [(50, 27), (65, 40), (75, 60), (82, 85), (87, 100)],
-                              "gpu": [(60, 27), (68, 45), (75, 70), (80, 100)]}},
+    "GPU2_FAN": {"chip": "nouveau", "pwm": 1, "min": 25, "optional": True,
+                 "curves": {"gpu2": [(50, 27), (65, 40), (75, 60), (82, 85), (87, 100)],
+                            "gpu": [(60, 27), (68, 45), (75, 70), (80, 100)]}},
 }

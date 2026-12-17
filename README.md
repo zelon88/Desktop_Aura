@@ -448,8 +448,8 @@ move the 1660 Ti's heat while it works:
     "vrm":  [(75, 25), (95, 100)]}},
 "GPU_FAN":  {"nvidia": 0, "min": 30, "curves": {
     "gpu":  [(50, 30), (60, 40), (70, 60), (76, 85), (80, 100)]}},
-"GTX670_FAN": {"chip": "nouveau", "pwm": 1, "min": 25, "optional": True, "curves": {
-    "gtx670": [(50, 27), (65, 40), (75, 60), (82, 85), (87, 100)],
+"GPU2_FAN": {"chip": "nouveau", "pwm": 1, "min": 25, "optional": True, "curves": {
+    "gpu2":   [(50, 27), (65, 40), (75, 60), (82, 85), (87, 100)],
     "gpu":    [(60, 27), (68, 45), (75, 70), (80, 100)]}},
 ```
 

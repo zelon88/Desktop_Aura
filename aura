@@ -297,7 +297,7 @@ def part_state(part):
         status = fan_status() or {}
         sensors = status.get("sensors", {})
         temps = "  ".join(f"{name} {value:.0f}°" for name, value in sensors.items()
-                          if name in ("cpu", "gpu") and value is not None)
+                          if name in ("cpu", "gpu", "gpu2") and value is not None)
         stale = fans_out_of_date()
         return True, (f"{len(status.get('fans', {}))} fans" + (f" · {temps}" if temps else "")
                       + (f" · {stale} older than the repo: aura on fans" if stale else ""))
