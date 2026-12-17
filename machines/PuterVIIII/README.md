@@ -83,3 +83,16 @@ the GTX 1660 Ti. `elecdex-right` is named from when there were three monitors.
 Codestream, after 10 minutes. In `xscreensaver-settings`, *Mode* is set to
 *Only One Screen Saver* with Codestream picked. There's no lock and no
 power saving, and each of the five monitors gets its own copy.
+
+It shows three of zelon88's projects, [HRProprietary](https://github.com/zelon88/HRProprietary),
+[HRConvert2](https://github.com/zelon88/HRConvert2) and
+[HRCloud3](https://github.com/zelon88/HRCloud3), as a small software shop
+working late (`codestream.settings.py`):
+
+| Monitor | Who | How |
+|---|---|---|
+| 1, U2211H | the build server | machine coding, lightly loaded: fast and smooth |
+| 2, P2213 | the junior developer, on HRConvert2 | human coding: slow, more typos, long stares |
+| 3, P2412H | the senior developer, on HRCloud3 | human coding: quick, hardly a typo, bigger type |
+| 4, P2213 | the test runner | machine coding, swamped: stalls and bursts of whole lines |
+| 5, 1908FP | the wildcard | `random`: a different preset, pace and colors each time |

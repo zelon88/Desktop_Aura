@@ -34,7 +34,7 @@ is the one this was written on, and a new machine starts from
 | `OpenRGB` | drives the motherboard and cooler lighting; its SDK server takes colors from `ckb-monitor` | at login, in the tray once it is up | `~/.config/autostart/desktop-aura-openrgb.desktop` |
 | `ckb-monitor.py` | draws the keyboard meters through ckb-next's Pipe animation, and sends temperature colors to OpenRGB | at login | `Desktop-Aura.service` (systemd user service) |
 | `elecdex` | sci-fi terminal and system monitor, one window per monitor | at login | `~/.config/autostart/elecdex.desktop`, which runs `elecdex-monitors.py` |
-| `codestream.py` | screensaver: types out source code at the pace of a pretend machine load, and highlights each block once it is done | when xscreensaver starts it | *Codestream* in xscreensaver's list |
+| `codestream.py` | screensaver: types out source code at the pace of a pretend machine load or of a person typing, and highlights each block once it is done | when xscreensaver starts it | *Codestream* in xscreensaver's list |
 
 **Nothing restarts on its own.** Kill any of them and it stays dead until the
 next boot or login, or until you start it yourself. If OpenRGB isn't running,
@@ -351,13 +351,25 @@ The windows open from the left, a quarter of a second apart
 
 <img src="docs/codestream.webp" width="100%" alt="codestream typing out its own source: highlighted Python above, the block in progress in plain gray, and a load meter in the corner">
 
-`Screensavers/codestream.py` fills the screen with source code the way a busy
-machine prints console output. While its pretend load is low the code pours
-out fast and smooth. As the load climbs it slows down, stalls, and lets
-held-back output out in bursts of whole lines. Each block of code arrives in
-plain gray and is syntax-highlighted in a quick sweep once it is complete. The
-meter in the corner shows the load over the last 24 seconds, the speed, and
-whether the output is streaming, line-buffered or stalled.
+`Screensavers/codestream.py` fills the screen with source code, typed out
+either of two ways:
+
+- **Machine coding** (preset `machine`, the default) prints the code the way a
+  busy machine prints console output. While its pretend load is low the code
+  pours out fast and smooth. As the load climbs it slows down, stalls, and lets
+  held-back output out in bursts of whole lines. The meter in the corner shows
+  the load over the last 24 seconds, the speed, and whether the output is
+  streaming, line-buffered or stalled.
+- **Human coding** (preset `human`) is a person typing it into an editor:
+  steady keys, a pause after each word and line, longer ones between blocks
+  and to think, a new file read before it is typed, and now and then a wrong
+  key, noticed a letter or two later and backspaced. The meter shows words a
+  minute and what they're doing.
+
+Either way the code arrives in plain gray and is syntax-highlighted in a quick
+sweep once each block (or, typed by hand, each line) is complete. Preset
+`random` picks one of the two and varies its pace and colors, a little
+differently each time.
 
 - **What it shows:** `SOURCES`, in the machine's `codestream.settings.py`:
   folders, git URLs, or GitHub `owner/name`, mixed together, one file (or a
@@ -373,10 +385,21 @@ whether the output is streaming, line-buffered or stalled.
 - **In a window:** `~/.config/codestream.py` (Esc or q closes it).
   `--geometry 1920x1080+0+0` runs it full-screen at that spot, and `--list`
   prints the files it would show.
-- **Settings:** any constant at the top of `codestream.py`: `STYLE` (any
-  [Pygments style](https://pygments.org/styles/)), `FAST_CPS` and `SLOW_CPS`,
-  `LINES_ON_SCREEN` (the font size), `SHOW_LOAD`. `machines/template` has
-  examples.
+- **Settings:** every number and choice in it is a setting, the constants at
+  the top of `codestream.py`. `~/.config/codestream.py --print-settings` lists
+  them all with what each does. Each copy takes, the last winning:
+  1. the setting's default;
+  2. the preset (`PRESET`): `machine`, `human` or `random`, varied at random
+     too if `RANDOMIZE` is on (`RANDOM_RANGES` says how far);
+  3. the machine's `codestream.settings.py`;
+  4. its entry in that file's `SCREENS`, for the monitor the copy is on,
+     counted from the left as elecdex counts them (or by output name, `"DP-1"`).
+     That's how each monitor gets a different show;
+  5. the command line: `--preset human`, `--randomize`, `--set STYLE=dracula`
+     (any setting, repeatable), `--screen 3` (that monitor's entry).
+
+  `--screen 3 --print-settings` shows what monitor 3 gets. `machines/template`
+  and `machines/PuterVIIII` have examples.
 
 It draws with Tk, so it needs no 3D graphics, and it takes about a tenth of one
 CPU core per monitor.
@@ -391,7 +414,7 @@ Each machine's folder, `machines/<name>`, holds what belongs to it alone
 | `machine.conf` | what `setup.sh` installs on it besides the rest: the it87 driver (`IT87=yes`), more apt packages (`EXTRA_PACKAGES`) |
 | `ckb-monitor.settings.py` | its case lights (`RGB_LAYOUT`), temperature scales and sensors: any `ckb-monitor.py` constant |
 | `elecdex-monitors.settings.py` | which monitor opens which elecdex profile (`SCREENS`) |
-| `codestream.settings.py` | what the screensaver shows (`SOURCES`), its colors and pace |
+| `codestream.settings.py` | what the screensaver shows (`SOURCES`), its preset, colors and pace, and each monitor's own (`SCREENS`) |
 | `ckb-next/`, `openrgb/`, `elecdex/profiles/` | the profiles `./setup.sh --save-profile` saved from it |
 
 The settings files are Python: `NAME = value` lines that replace the constants
@@ -590,6 +613,7 @@ systemctl --user disable Desktop-Aura     # don't start at login
 | `machines/<name>/elecdex/profiles/` | not installed: the launcher makes a missing elecdex profile from its saved copy here |
 | `machines/template/` | not installed: a new machine's folder starts as a copy of it |
 | `docs/` | not installed: the pictures in this README |
+| `LICENSE` | not installed: the GPL-3.0, which covers everything here but `it87/` |
 
 A machine's `ckb-next/ckb-next.conf` is keyed by the keyboard's serial number,
 so it applies to the same keyboard on any machine. That serial is visible to
@@ -609,3 +633,10 @@ reads the board's sensors; `it87/` is a copy of it, with its license in
 `it87/COPYING`. [Pygments](https://pygments.org) (BSD-2-Clause) colors the
 screensaver's code, and [XScreenSaver](https://www.jwz.org/xscreensaver/) by
 Jamie Zawinski runs it; both come from Ubuntu's packages.
+
+## License
+
+Desktop-Aura is free software under the
+[GNU General Public License, version 3](LICENSE) (GPL-3.0). The copy of the
+it87 driver in `it87/` keeps its own license, GPL-2.0-or-later
+(`it87/COPYING`).
