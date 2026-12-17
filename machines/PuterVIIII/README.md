@@ -102,11 +102,13 @@ working late (`codestream.settings.py`):
 The login screen's circuit traces are the wallpaper on all five monitors
 (`theme.settings.py`), each drawn for its own size.
 
-The logo is the HonestRepair software logo, `HonestRepair_Software_Logo.png`
+The logo is the HonestRepair Software logo, `HonestRepair_Software_Logo.png`
 here: two gears, green and blue, on slate. In the TRON palette the green gear
-is the accent, the blue one a deeper shade of it and the slate s2's navy; that
-is the mark by the host name on the login screen and the menu button. The
-logo is HonestRepair's mark, here for this machine's look.
+is a pale accent, halfway to the light gray of the theme's text; the blue one
+a deeper accent, a third of the way to its dark gray; and the slate s2's navy.
+That is the mark by the host name on the login screen and the menu button.
+The logo is HonestRepair's mark, here for this machine's look; Desktop-Aura's
+own is the [hexagon](../../README.md).
 
 The boot splash turns its two gears (`LOGO_GEARS`, measured on the 512 px
 logo: 15 teeth each, meshing, so the blue one turns the other way at the same

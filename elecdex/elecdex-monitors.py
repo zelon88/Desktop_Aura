@@ -72,6 +72,12 @@ SCREENS = [
 ]
 
 ELECDEX = "/opt/elecdex/elecdex"
+# Chromium's switches for every window. --force-color-profile=srgb: show the
+# palette as drawn, like the desktop around it. Without it Chromium corrects
+# each window for the color primaries in its monitor's EDID, and with several
+# monitors a window can start on another monitor's correction and switch when
+# it gets focus: washed out on a monitor with a wider gamut than sRGB.
+ELECDEX_SWITCHES = ["--force-color-profile=srgb"]
 OWN_PROFILE = "elecdex"
 CONFIG = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
 HOME = os.path.expanduser("~")
@@ -357,7 +363,7 @@ def make_profile(profile, layout):
 
 def launch(monitor, profile):
     """Start elecdex on a monitor (None: wherever it chooses) with a profile."""
-    command = [ELECDEX]
+    command = [ELECDEX, *ELECDEX_SWITCHES]
     if monitor is not None:
         command.append(f"--monitor={monitor}")
     if profile != OWN_PROFILE:

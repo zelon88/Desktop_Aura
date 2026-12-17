@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="app/desktop-aura.svg" width="112" alt="Desktop-Aura's mark: a pale cyan hexagon frame, softly glowing, around a lit hexagon core, on a dark navy tile">
+
 # Desktop-Aura
 
 **Your computer's vital signs, everywhere you look.**
@@ -362,6 +364,13 @@ The windows open from the left, a quarter of a second apart
   `~/.config/elecdex-monitors.py`. Without a saved copy, that starts it over.
 - **Missing monitors** are skipped. Otherwise elecdex would put that window on
   top of the one on the primary monitor.
+- **The same colors on every monitor:** the windows start with Chromium's
+  `--force-color-profile=srgb` (`ELECDEX_SWITCHES`), so elecdex shows its
+  palette as drawn, like the desktop around it. Without it, Chromium corrects
+  each window for the color primaries in its monitor's EDID; a monitor with a
+  wider gamut than sRGB gets paler colors, and a window can start with
+  another monitor's correction and switch when it gets focus. A window open
+  before the change keeps the old way until it is closed and opened again.
 - `~/.config/elecdex-monitors.py --list` shows the monitors, which profiles
   are open and which have saved copies.
 - In a Wayland session elecdex can't choose a monitor, so only its own profile
@@ -869,6 +878,10 @@ systemctl --user disable Desktop-Aura     # don't start at login
   then fix `SCREENS` ([above](#elecdex-on-every-monitor)). If it only happens at
   login, the desktop was still arranging the monitors: the launcher waits for
   them to hold still for 2 seconds (`SETTLE_SECONDS`), which you can raise.
+- **An elecdex window looks washed out, or changes when you click it:** it
+  was opened before the launcher forced sRGB ([above](#elecdex-on-every-monitor)),
+  or by something else. Close it and run `~/.config/elecdex-monitors.py`,
+  which opens it again on its monitor.
 - **OpenRGB starts twice at login:** OpenRGB's own Start at Login setting is
   on as well. Turn one off; `setup.sh` steps aside when OpenRGB's own is on.
 - **Codestream isn't in xscreensaver's list:** `setup.sh` only adds it to an
@@ -927,7 +940,7 @@ systemctl --user disable Desktop-Aura     # don't start at login
 | `machines/template/` | not installed: a new machine's folder starts as a copy of it |
 | `aura` | `~/.local/bin/aura`, a link to it |
 | `app/desktop-aura.desktop` | `~/.local/share/applications/`, with the repo's path filled in |
-| `app/desktop-aura.svg` | `~/.local/share/icons/hicolor/scalable/apps/` |
+| `app/desktop-aura.svg` | `~/.local/share/icons/hicolor/scalable/apps/`: Desktop-Aura's mark, also the one at the top of this page |
 | `fans/fan-test.py` | not installed: `aura fans test` and `aura fans watch` run it from the repo |
 | `docs/` | not installed: the pictures in this README |
 | `LICENSE` | not installed: the GPL-3.0, which covers everything here but `it87/` |

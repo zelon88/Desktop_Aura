@@ -17,8 +17,10 @@ LOGIN_WALLPAPER = "circuit"
 # on the login screen and the menu button; the boot splash (aura on splash)
 # shakes it, spins its gears and turns it into the palette.
 LOGO = "HonestRepair_Software_Logo.png"
-LOGO_COLORS = [((60, 110), "accent"),                # the green gear: the accent
-               ((185, 230), ("accent", 36, 50))]     # the blue one: a deeper shade of it
+# The green gear: the accent, halfway to strong's light gray. The blue one: a
+# deeper accent, a third of the way to muted's dark gray.
+LOGO_COLORS = [((60, 110), ("accent", 22, 80)),
+               ((185, 230), ("accent", 28, 46))]
 LOGO_GROUND = ("s2", 35, 8)                          # the slate background: s2's navy
 # Its two gears, measured on the 512 px logo: 15 teeth each, meshing.
 LOGO_GEARS = [

@@ -1,7 +1,30 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
-  <!-- Desktop-Aura's mark (theme/templates/mainmenu.svg) on a dark tile, for
-       the applications menu: elecdex's TRON accent #aecacb on #05080d. -->
-  <rect x="2" y="2" width="60" height="60" rx="12" fill="#05080d" stroke="#1d2a2c" stroke-width="1.5"/>
-  <polygon points="32,9 52,20.5 52,43.5 32,55 12,43.5 12,20.5" fill="none" stroke="#aecacb" stroke-width="3"/>
-  <polygon points="32,22 40.7,27 40.7,37 32,42 23.3,37 23.3,27" fill="#aecacb"/>
+  <!-- Desktop-Aura's mark: a hexagon frame around a lit hexagon core, in
+       elecdex's TRON accent (#aecacb) on its darkest navy. Both hexagons are
+       regular and share the center; their upright sides fall on whole pixels
+       at 16, 32 and 64 px (the frame's on x 12-16 and 48-52, the core's on
+       x 24 and 40). The glow is stacked strokes, not a filter, so Qt's SVG
+       renderer (the applications menu) draws it too. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0f1820"/>
+      <stop offset="1" stop-color="#05080d"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="12" fill="url(#tile)"/>
+  <rect x="4.5" y="4.5" width="55" height="55" rx="11.5" fill="none"
+        stroke="#aecacb" stroke-opacity="0.22"/>
+  <g fill="none" stroke="#aecacb" stroke-linejoin="round">
+    <!-- the glow: fainter the wider -->
+    <polygon points="32,11.22 50,21.61 50,42.39 32,52.78 14,42.39 14,21.61" stroke-width="12" stroke-opacity="0.035"/>
+    <polygon points="32,11.22 50,21.61 50,42.39 32,52.78 14,42.39 14,21.61" stroke-width="10" stroke-opacity="0.035"/>
+    <polygon points="32,11.22 50,21.61 50,42.39 32,52.78 14,42.39 14,21.61" stroke-width="8" stroke-opacity="0.035"/>
+    <polygon points="32,11.22 50,21.61 50,42.39 32,52.78 14,42.39 14,21.61" stroke-width="6" stroke-opacity="0.035"/>
+    <polygon points="32,22.76 40,27.38 40,36.62 32,41.24 24,36.62 24,27.38" stroke-width="6" stroke-opacity="0.035"/>
+    <polygon points="32,22.76 40,27.38 40,36.62 32,41.24 24,36.62 24,27.38" stroke-width="4" stroke-opacity="0.035"/>
+  </g>
+  <!-- the frame: R 20.78, its upright sides on x 14 (12-16) and 50 (48-52) -->
+  <polygon points="32,11.22 50,21.61 50,42.39 32,52.78 14,42.39 14,21.61" fill="none" stroke="#aecacb" stroke-width="4"/>
+  <!-- the core: r 9.24, its upright sides on x 24 and 40 -->
+  <polygon points="32,22.76 40,27.38 40,36.62 32,41.24 24,36.62 24,27.38" fill="#d3e2e3"/>
 </svg>
