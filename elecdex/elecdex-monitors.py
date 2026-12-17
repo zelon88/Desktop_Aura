@@ -436,6 +436,7 @@ def list_all(screens_found):
 def main():
     global SAVED
     parser = argparse.ArgumentParser(
+        allow_abbrev=False,  # --settings is read before this, by its full name
         description="Open elecdex on every monitor, each with a profile of its own.")
     parser.add_argument("--login", action="store_true",
                         help="wait for the monitor layout to settle first (used at login)")

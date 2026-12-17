@@ -22,15 +22,15 @@ Keyboard meters
   1 ... 0               memory used        pulses at 90%+ or while swapping
   Ins Home PgUp         NVMe drives        read, write, read + write (all NVMe drives)
   Del End PgDn          other disks        read, write, read + write (SATA, USB, SD, virtio)
-  Up / Down             memory paging      page-in (disk to RAM) / page-out (RAM to disk)
+  Up / Down             data in/out of RAM read from disk / written to disk (files and swap)
   Left                  major page faults  a program had to wait for a page from disk
   Right                 page allocations   lit above 256 MiB/s; at idle, a rare blink
   numpad                GPU usage          fills from the bottom row up; with several
                                            GPUs, the busiest one
   Stop Prev Play Next   microphones        a violet level bar for the loudest mic,
                                            measured above its own background noise
-  Esc                   heartbeat          beats faster and redder with CPU load,
-                                           and freezes if the script dies
+  Esc                   heartbeat          beats faster and redder with CPU load;
+                                           dark when the script stops, frozen if it hangs
 
   The mic bar listens to every microphone through PipeWire (pw-record), and
   notices one plugged in or removed within MIC_RESCAN seconds. Sound is only
@@ -299,6 +299,9 @@ def load_settings(path, given):
         sys.exit(f"ckb-monitor: the settings in {path} failed: {type(e).__name__}: {e}")
     for name, value in settings.items():
         if name in defaults:
+            # A dict (TEMP_SCALE, IO_SCALE, ...) needs only the entries it changes.
+            if isinstance(defaults[name], dict) and isinstance(value, dict):
+                value = {**defaults[name], **value}
             globals()[name] = value
         elif name.isupper():
             print(f"ckb-monitor: {path} sets {name}, which isn't a setting: ignored",
@@ -634,7 +637,13 @@ class Microphones:
                 break
             samples = array.array("h", data[:len(data) // 2 * 2])
             rms = math.sqrt(sum(x * x for x in samples) / len(samples)) / 32768
-            db = 20 * math.log10(rms) if rms > 1e-5 else -100.0
+            if rms <= 1e-5:
+                # Digital silence: a muted mic, or one starting up. It says nothing
+                # about the room, so it mustn't pull the noise floor down (which
+                # would light the keys for a minute once the mic is back).
+                self._levels[name] = (time.monotonic(), 0.0)
+                continue
+            db = 20 * math.log10(rms)
             floor = db if floor is None else min(db, floor + MIC_FLOOR_RISE * MIC_CHUNK)
             self._levels[name] = (time.monotonic(),
                                   clamp((db - floor - MIC_GATE_DB) / MIC_RANGE_DB))
@@ -971,10 +980,26 @@ class Thermals:
             return [(chip, label, path) for chip, label, path in temps if test(chip, label)]
 
         def override(metric):
+            """The sensor SENSOR_OVERRIDES picks for metric, or None to pick one."""
             if metric not in SENSOR_OVERRIDES:
                 return None
             chip, label = SENSOR_OVERRIDES[metric]
-            return pick(lambda c, l: c == chip and l == label)
+            found = pick(lambda c, l: c == chip and l == label)
+            if not found:
+                print(f"ckb-monitor: SENSOR_OVERRIDES: no sensor ({chip!r}, {label!r}) for {metric}, "
+                      "so one is picked as usual (--temps lists the sensors)", file=sys.stderr)
+                return None
+            return found
+
+        for metric, value in list(SENSOR_OVERRIDES.items()):
+            if metric not in ("cpu", "mem", "case"):
+                print(f"ckb-monitor: SENSOR_OVERRIDES: {metric!r} ignored (only cpu, mem and "
+                      "case take a sensor; the GPU's comes from its driver)", file=sys.stderr)
+                SENSOR_OVERRIDES.pop(metric)
+            elif not (isinstance(value, (tuple, list)) and len(value) == 2):
+                print(f"ckb-monitor: SENSOR_OVERRIDES: {metric!r} ignored: it needs "
+                      "(chip, label)", file=sys.stderr)
+                SENSOR_OVERRIDES.pop(metric)
 
         # metric -> (scale, [(chip, label, path)], what it is); an empty list is no sensor
         self.sources = {}
@@ -1222,6 +1247,33 @@ def describe_shows(shows):
     return "gradient, hottest at the " + ("first" if shows[0] == HOT_FIRST else "last") + " LED"
 
 
+def layout_problems(layout=RGB_LAYOUT):
+    """What is wrong with RGB_LAYOUT's lines, in words ([] if nothing)."""
+    problems = []
+    for entry in layout:
+        where = f"RGB_LAYOUT line {entry!r}"
+        if not isinstance(entry, (tuple, list)) or len(entry) not in (3, 4):
+            problems.append(f"{where}: needs a device, a zone and what it shows, and "
+                            "maybe a number of LEDs to repeat every")
+            continue
+        device_name, zone_name, show = entry[:3]
+        if not (isinstance(device_name, str) and isinstance(zone_name, str)):
+            problems.append(f"{where}: the device and zone are names, in quotes")
+        if show in (HOT_FIRST, HOT_LAST):
+            pass
+        elif isinstance(show, str):
+            if show not in METRICS:
+                problems.append(f"{where}: {show!r} isn't one of {', '.join(METRICS)}, "
+                                "HOT_FIRST or HOT_LAST")
+        elif (not isinstance(show, (tuple, list)) or not show
+              or any(metric not in METRICS for metric in show)):
+            problems.append(f"{where}: shows a metric ({', '.join(METRICS)}), several "
+                            "of them, HOT_FIRST or HOT_LAST")
+        if len(entry) == 4 and not (isinstance(entry[3], int) and entry[3] > 0):
+            problems.append(f"{where}: its fourth item is a number of LEDs")
+    return problems
+
+
 def plan_lights(devices, layout=RGB_LAYOUT):
     """Work out what each LED shows.
 
@@ -1304,9 +1356,12 @@ class RgbOutput:
                 with OpenRGB() as client:
                     if self._drive(client):
                         continue  # device list changed: reconnect right away
-            except Exception as e:  # any failure here must leave the keyboard running
+            except (OSError, OpenRGBError) as e:
                 self._say(f"OpenRGB: no connection to {OPENRGB_HOST}:{OPENRGB_PORT} ({e}). "
                           f"Is it running with its SDK server on? Retrying every {RGB_RETRY:g} s.")
+            except Exception as e:  # any failure here must leave the keyboard running
+                self._say(f"OpenRGB: stopped by {type(e).__name__}: {e}. "
+                          f"Retrying every {RGB_RETRY:g} s.")
             self._stop.wait(RGB_RETRY)
 
     def _drive(self, client):
@@ -1460,6 +1515,11 @@ def run_temps(thermals):
 
 
 def run_rgb_list():
+    problems = layout_problems()
+    for problem in problems:
+        print(f"ckb-monitor: {problem}", file=sys.stderr)
+    if problems:
+        sys.exit(f"Fix RGB_LAYOUT in {SETTINGS_FILE or 'ckb-monitor.py'} first.")
     with OpenRGB() as client:
         devices = client.devices()
     plans, unmatched = plan_lights(devices)
@@ -1488,6 +1548,7 @@ def exit_on_signal(signum, _frame):
 
 def main():
     parser = argparse.ArgumentParser(
+        allow_abbrev=False,  # --settings is read before this, by its full name
         description="Live system meters on a Corsair keyboard via ckb-next's Pipe "
                     "animation, and temperature colors on OpenRGB devices.")
     parser.add_argument("--pipe", default=PIPE_PATH,
@@ -1540,6 +1601,11 @@ def main():
         print(f"ckb-monitor: GPU source: {gpu_source}. Ctrl+C to stop.", file=sys.stderr)
         if not RGB_LAYOUT and not args.no_rgb and not args.dry_run:
             print("ckb-monitor: RGB_LAYOUT is empty, so the case lighting is off.",
+                  file=sys.stderr)
+        elif not args.no_rgb and not args.dry_run and layout_problems():
+            for problem in layout_problems():
+                print(f"ckb-monitor: {problem}", file=sys.stderr)
+            print("ckb-monitor: so the case lighting is off until RGB_LAYOUT is fixed.",
                   file=sys.stderr)
         elif not args.no_rgb and not args.dry_run:
             thermals = Thermals(gpu, gpu_source)

@@ -47,6 +47,9 @@ OPENRGB_AUTOSTART="$CONFIG/autostart/desktop-aura-openrgb.desktop"
 ELECDEX_LAUNCHER="$CONFIG/elecdex-monitors.py"
 ELECDEX_SETTINGS="$CONFIG/elecdex-monitors.settings.py"
 ELECDEX_AUTOSTART="$CONFIG/autostart/elecdex.desktop"
+CODESTREAM="$CONFIG/codestream.py"
+CODESTREAM_SETTINGS="$CONFIG/codestream.settings.py"
+XSCREENSAVER_CONF="$HOME/.xscreensaver"
 DAEMON_DROPIN="/etc/systemd/system/ckb-next-daemon.service.d/desktop-aura.conf"
 
 # The it87 driver in it87/: upstream's version, plus "-aura" and a number to
@@ -55,12 +58,19 @@ IT87_VERSION="v2.0-28-g894c410-aura1"
 IT87_MODULES_LOAD="/etc/modules-load.d/it87.conf"
 IT87_SENSORS_D="/etc/sensors.d/gigabyte-it87.conf"
 
-# ckb-next's build dependencies on Ubuntu 24.04, plus what this script uses,
-# and pulseaudio-utils: elecdex runs its pactl and parec for sound.
+# ckb-next's build dependencies on Ubuntu 24.04, plus what this script uses;
+# pulseaudio-utils: elecdex runs its pactl and parec for sound; python3-tk,
+# python3-pygments and x11-utils (xwininfo): the codestream screensaver.
 PACKAGES=(build-essential cmake git pkg-config curl python3 dkms lm-sensors
           libudev-dev qtbase5-dev zlib1g-dev libpulse-dev libquazip5-dev
           libqt5x11extras5-dev libxcb-screensaver0-dev libxcb-ewmh-dev libxcb1-dev
-          qttools5-dev libdbusmenu-qt5-dev pulseaudio-utils)
+          qttools5-dev libdbusmenu-qt5-dev pulseaudio-utils
+          python3-tk python3-pygments x11-utils)
+# Desktop tools that come with it, though nothing here needs them: timeshift
+# (system snapshots: take one before a driver or kernel change), smartmontools
+# and nvme-cli (disk health), ddcutil (monitor controls over DDC/CI), wmctrl and
+# xdotool (window control from scripts), shellcheck (checks shell scripts).
+TOOLS=(timeshift smartmontools nvme-cli ddcutil wmctrl xdotool shellcheck)
 
 # One folder per machine. pick_machine sets MACHINE, MACHINE_DIR and
 # ELECDEX_SAVED (each monitor's saved elecdex settings and layouts).
@@ -86,8 +96,8 @@ Usage: ./setup.sh [option]...
   (no option)      install or update everything
   --user           only the per-user parts, no sudo: ckb-monitor, the
                    $SERVICE user service, the ckb-next and OpenRGB profiles
-                   and settings, the elecdex launcher and the login autostart
-                   entries
+                   and settings, the elecdex launcher, the login autostart
+                   entries and the codestream screensaver
   --profile        also replace your ckb-next profile and OpenRGB settings with
                    the ones saved in the machine's folder (yours are backed up
                    first; ckb-next is closed and restarted, OpenRGB must be quit
@@ -192,7 +202,7 @@ install_settings() {
 install_packages() {
     step "Packages"
     local missing=() pkg
-    for pkg in "${PACKAGES[@]}" "${EXTRA_PACKAGES[@]}"; do
+    for pkg in "${PACKAGES[@]}" "${TOOLS[@]}" "${EXTRA_PACKAGES[@]}"; do
         [[ -n "$(deb_version "$pkg")" ]] || missing+=("$pkg")
     done
     if ((${#missing[@]} == 0)); then
@@ -371,8 +381,7 @@ close_ckb_next() {
     pgrep -x ckb-next >/dev/null || return 0
     note "closing ckb-next (it saves your profile as it quits, and is started again below)"
     ckb-next --close >/dev/null 2>&1 || true
-    local i
-    for i in $(seq 50); do
+    for _ in $(seq 50); do
         pgrep -x ckb-next >/dev/null || return 0
         sleep 0.2
     done
@@ -462,8 +471,13 @@ install_openrgb_config() {
     fi
 
     # Load it when OpenRGB opens and after sleep (openrgb/aura-openrgb.py).
-    if python3 -I "$REPO/openrgb/aura-openrgb.py" --check "$OPENRGB_CONFIG/OpenRGB.json"; then
+    local check=0
+    python3 -I "$REPO/openrgb/aura-openrgb.py" --check "$OPENRGB_CONFIG/OpenRGB.json" || check=$?
+    if ((check == 0)); then
         note "OpenRGB loads the $OPENRGB_PROFILE profile when it opens and after sleep"
+    elif ((check == 3)); then
+        # Your own choice of profile: it only says so, and changes nothing.
+        python3 -I "$REPO/openrgb/aura-openrgb.py" "$OPENRGB_CONFIG/OpenRGB.json" | sed 's/^/    /'
     elif ((running)); then
         note "OpenRGB is running, so it wasn't set to load the $OPENRGB_PROFILE profile: quit it"
         note "(tray icon > Quit) and run setup.sh again"
@@ -491,7 +505,7 @@ install_monitor() {
     others="$(pgrep -f 'python[0-9.]* .*ckb[-_]monitor[^ ]*\.py' | grep -vx "$service_pid" || true)"
     if [[ -n "$others" ]]; then
         note "not starting it yet: ckb-monitor is already running outside the service"
-        note "(PID $(echo $others)). Stop that copy, then: systemctl --user start $SERVICE"
+        note "(PID ${others//$'\n'/ }). Stop that copy, then: systemctl --user start $SERVICE"
     else
         systemctl --user restart "$SERVICE"
         note "running. Logs: journalctl --user -u $SERVICE"
@@ -550,6 +564,54 @@ install_elecdex_launcher() {
     printf '%s\n' "${launcher//@SAVED@/"$ELECDEX_SAVED"}" > "$ELECDEX_LAUNCHER"
     chmod 755 "$ELECDEX_LAUNCHER"
     install_settings "$MACHINE_DIR/elecdex-monitors.settings.py" "$ELECDEX_SETTINGS"
+}
+
+# codestream, a screensaver. It is installed with the repo's path filled in
+# (it shows this repo when its settings name no SOURCES), its settings go next
+# to it, and it is added to xscreensaver's list once, at the end, so the
+# position of the screensaver already picked there stays the same.
+install_screensaver() {
+    step "codestream screensaver"
+    local script entry
+    script="$(<"$REPO/Screensavers/codestream.py")"
+    mkdir -p "$(dirname "$CODESTREAM")"
+    printf '%s\n' "${script//@REPO@/"$REPO"}" > "$CODESTREAM"
+    chmod 755 "$CODESTREAM"
+    install_settings "$MACHINE_DIR/codestream.settings.py" "$CODESTREAM_SETTINGS"
+    if [[ -f "$CODESTREAM_SETTINGS" ]]; then
+        note "installed $CODESTREAM, with machines/$MACHINE's settings"
+    else
+        note "installed $CODESTREAM (machines/$MACHINE has no settings for it: it shows this repo)"
+    fi
+    note "try it in a window: $CODESTREAM   (Esc closes it)"
+
+    if [[ ! -f "$XSCREENSAVER_CONF" ]]; then
+        note "no $XSCREENSAVER_CONF: if you use xscreensaver, open its settings once"
+        note "(xscreensaver-settings), then run ./setup.sh --user again"
+        return
+    fi
+    if grep -qF "$CODESTREAM" "$XSCREENSAVER_CONF"; then
+        note "xscreensaver lists it already, as Codestream"
+        return
+    fi
+    if ! grep -q '^programs:' "$XSCREENSAVER_CONF"; then
+        note "$XSCREENSAVER_CONF has no programs: list, so it isn't added there"
+        return
+    fi
+    backup "$XSCREENSAVER_CONF"
+    # The list's lines end in a backslash; the first line that doesn't ends it.
+    # (The entry goes through the environment: awk -v would turn its \n into
+    # a line break.)
+    # shellcheck disable=SC1003  # the backslashes are the entry's own
+    entry="$(printf '\t\t\t\t"Codestream"  python3 -I %s\t    \\n\\' "$CODESTREAM")"
+    ENTRY="$entry" awk '
+        /^programs:/ { list = 1 }
+        list && !/\\$/ { print ENVIRON["ENTRY"]; list = 0 }
+        { print }
+    ' "$XSCREENSAVER_CONF" > "$XSCREENSAVER_CONF.new"
+    mv "$XSCREENSAVER_CONF.new" "$XSCREENSAVER_CONF"
+    note "added to xscreensaver as Codestream: to use it, open xscreensaver-settings,"
+    note "set Mode to \"Only One Screen Saver\" and pick Codestream"
 }
 
 start_ckb_next() {
@@ -658,6 +720,7 @@ main() {
     start_ckb_next
     start_openrgb
     start_elecdex
+    install_screensaver
     install_monitor
 
     step "Done: machines/$MACHINE"
@@ -671,6 +734,11 @@ main() {
     note "At login: ckb-next and OpenRGB (tray), elecdex on every monitor,"
     note "          $SERVICE (keyboard meters and case lighting)"
     note "None of them restart on their own: kill one and it stays dead."
+    if [[ -f "$XSCREENSAVER_CONF" ]] && grep -qF "$CODESTREAM" "$XSCREENSAVER_CONF"; then
+        note "Screensaver: Codestream, in xscreensaver's list"
+    else
+        note "Screensaver: $CODESTREAM (not in xscreensaver's list: see above)"
+    fi
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

@@ -13,8 +13,9 @@
 #     ("X570 AORUS ULTRA", "D_LED1", BANDS),  # one zone, in four bands
 # ]
 
-# Temperature (°C) at the green and the red end of each light's scale.
-# TEMP_SCALE = {**TEMP_SCALE, "cpu": (40.0, 80.0), "gpu": (35.0, 83.0)}
+# Temperature (°C) at the green and the red end of each light's scale. Name
+# only the ones to change; the others keep ckb-monitor.py's.
+# TEMP_SCALE = {"cpu": (40.0, 80.0), "gpu": (35.0, 83.0)}
 
 # A sensor picked by hand: metric -> (hwmon chip, label), as
 # `~/.config/ckb-monitor.py --temps` names them.

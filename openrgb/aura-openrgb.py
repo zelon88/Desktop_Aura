@@ -33,7 +33,9 @@ SETTINGS = {  # ProfileManager key: what OpenRGB's settings page calls it
 
 def patch(settings):
     """Change settings (a dict) in place. Returns [what changed or was left alone]."""
-    manager = settings.setdefault("ProfileManager", {})
+    manager = settings.get("ProfileManager")
+    if not isinstance(manager, dict):
+        manager = settings["ProfileManager"] = {}
     changes, kept = [], []
     for key, title in SETTINGS.items():
         current = manager.get(key) if isinstance(manager.get(key), dict) else {}
@@ -54,7 +56,8 @@ def main():
                         default=os.path.expanduser("~/.config/OpenRGB/OpenRGB.json"),
                         help="OpenRGB's settings file (default: %(default)s)")
     parser.add_argument("--check", action="store_true",
-                        help="change nothing; exit 1 if there is something to do")
+                        help="change nothing; exit 0 if OpenRGB loads the profile, 1 if "
+                             "there is something to do, 3 if a setting names another profile")
     args = parser.parse_args()
 
     try:
@@ -69,7 +72,7 @@ def main():
 
     changes, kept = patch(settings)
     if args.check:
-        sys.exit(1 if changes else 0)
+        sys.exit(1 if changes else 3 if kept else 0)
     for line in kept:
         print(line)
     if not changes:

@@ -1,10 +1,24 @@
+<div align="center">
+
 # Desktop-Aura
 
-Turns a Corsair RGB keyboard into a live system monitor, colors the case
-lighting by temperature, and opens the [elecdex](https://github.com/kurouna/elecdex)
-sci-fi terminal on every monitor. Everything starts at boot or login on
-Lubuntu / Ubuntu 24.04, and one script, `setup.sh`, installs it all on a fresh
-machine.
+**Your computer's vital signs, everywhere you look.**
+
+![Lubuntu / Ubuntu 24.04](https://img.shields.io/badge/Lubuntu%20%2F%20Ubuntu-24.04-E95420?logo=ubuntu&logoColor=white)
+![X11](https://img.shields.io/badge/session-X11-555555)
+![Python 3](https://img.shields.io/badge/Python-3-3776AB?logo=python&logoColor=white)
+![one setup script](https://img.shields.io/badge/setup-one%20script-4EAA25?logo=gnubash&logoColor=white)
+
+<img src="docs/keyboard.svg" width="100%" alt="A full-size keyboard lit by Desktop-Aura: F1 to F7 yellow for CPU, 1 to 4 green for memory, the bottom of the numpad green for the GPU, Ins, PgUp, End and PgDn lit for disk activity, Esc red for the heartbeat, and two media keys violet for the microphone level">
+
+</div>
+
+Desktop-Aura turns a Corsair RGB keyboard into a live system monitor, colors
+the case lighting by temperature, opens the
+[elecdex](https://github.com/kurouna/elecdex) sci-fi terminal on every monitor,
+and, when you walk away, fills the screens with source code typed out like a
+machine under load. Everything starts at boot or login on Lubuntu / Ubuntu
+24.04, and one script, `setup.sh`, installs it all on a fresh machine.
 
 The repo has two layers. Everything outside [`machines/`](machines/) is the
 same on every machine. Each machine has a folder there of its own, with its
@@ -20,16 +34,47 @@ is the one this was written on, and a new machine starts from
 | `OpenRGB` | drives the motherboard and cooler lighting; its SDK server takes colors from `ckb-monitor` | at login, in the tray once it is up | `~/.config/autostart/desktop-aura-openrgb.desktop` |
 | `ckb-monitor.py` | draws the keyboard meters through ckb-next's Pipe animation, and sends temperature colors to OpenRGB | at login | `Desktop-Aura.service` (systemd user service) |
 | `elecdex` | sci-fi terminal and system monitor, one window per monitor | at login | `~/.config/autostart/elecdex.desktop`, which runs `elecdex-monitors.py` |
+| `codestream.py` | screensaver: types out source code at the pace of a pretend machine load, and highlights each block once it is done | when xscreensaver starts it | *Codestream* in xscreensaver's list |
 
 **Nothing restarts on its own.** Kill any of them and it stays dead until the
 next boot or login, or until you start it yourself. If OpenRGB isn't running,
 `ckb-monitor` keeps the keyboard going and checks for OpenRGB every few seconds.
 
+### How it fits together
+
+```mermaid
+flowchart LR
+    sys["/proc and /sys<br/>CPU, memory, disks, temperatures"] --> mon
+    gpu["nvidia-smi or amdgpu<br/>GPU load and temperature"] --> mon
+    pw["PipeWire<br/>every microphone"] --> mon
+    mon(["ckb-monitor.py<br/>Desktop-Aura.service"])
+    mon -- "/tmp/ckbpipe000" --> ckb["ckb-next<br/>Pipe animation"] --> kbd["keyboard meters"]
+    mon -- "SDK, port 6742" --> orgb["OpenRGB"] --> case["case lighting"]
+    launch(["elecdex-monitors.py<br/>at login"]) --> ex["elecdex<br/>a window per monitor"]
+    xs["xscreensaver"] --> cs(["codestream.py<br/>a copy per monitor"])
+    settings[("machines/NAME<br/>settings and profiles")] -. "setup.sh" .-> mon & launch & cs
+```
+
+### Quick start
+
+```bash
+git clone https://github.com/zelon88/Desktop_Aura.git Desktop-Aura
+cd Desktop-Aura
+./setup.sh
+```
+
+On a new computer it makes `machines/<hostname>` from the template and runs
+on the defaults. Fill in that folder's settings, run `./setup.sh --user`, and
+once everything looks right, `./setup.sh --save-profile` and commit the
+folder. [Install](#install) has every step.
+
 **Contents:** [What it needs](#what-it-needs) ·
 [The keyboard](#the-keyboard) · [The case lighting](#the-case-lighting) ·
-[elecdex on every monitor](#elecdex-on-every-monitor) · [Machines](#machines) ·
-[Install](#install) · [Day to day](#day-to-day) ·
-[Troubleshooting](#troubleshooting) · [Files](#files) · [Credits](#credits)
+[elecdex on every monitor](#elecdex-on-every-monitor) ·
+[The screensaver](#the-screensaver) · [Machines](#machines) ·
+[Desktop tools](#desktop-tools) · [Install](#install) ·
+[Day to day](#day-to-day) · [Troubleshooting](#troubleshooting) ·
+[Files](#files) · [Credits](#credits)
 
 ## What it needs
 
@@ -38,7 +83,8 @@ next boot or login, or until you start it yourself. If OpenRGB isn't running,
   X11 session.
 - **A Corsair keyboard that ckb-next supports.** The meters use full-size key
   names (F-keys, numpad, media keys). The profile set-up is for the K70 RGB
-  MK.2 (US) and leaves other keyboards alone.
+  MK.2 and leaves other models alone. It knows the US layout's keys: on
+  another layout, a key the US one doesn't have keeps its own base color.
 - **Lights that OpenRGB can drive**, for the case lighting. `RGB_LAYOUT`, in
   the machine's settings, says which light shows what; until it is filled in,
   the case lighting is off.
@@ -47,8 +93,14 @@ next boot or login, or until you start it yourself. If OpenRGB isn't running,
   GPU lights stay dim gray. Several GPUs work too, of either kind: the numpad
   shows the busiest one and the GPU lights the hottest.
 - **PipeWire** (Ubuntu's sound server since 22.10), for the microphone keys.
+- **xscreensaver**, for the screensaver (Lubuntu's own). Without it,
+  codestream still runs in a window.
 
 ## The keyboard
+
+The picture at the top is one moment: CPU at 58%, memory at 40%, the GPU's
+bottom two rows, NVMe and disk activity, a heartbeat, and a mic level, over
+the faint white every key rests at.
 
 Each meter is a bar of whole keys. Every key up to the value is fully lit and
 the rest are off, so the bar adds up from its first key, and the whole bar
@@ -69,11 +121,11 @@ rate, on a log scale.
 | 1 … 0 | memory used | pulses at 90%+ or while the system is swapping |
 | Ins, Home, PgUp | NVMe drives | read, write, read + write; all NVMe drives together |
 | Del, End, PgDn | other disks | read, write, read + write; SATA, USB, SD and virtio disks |
-| ↑, ↓ | memory paging | page-in (disk to RAM), page-out (RAM to disk) |
+| ↑, ↓ | data in and out of RAM | everything read from disk into RAM, and written from RAM to disk: files and swap alike, so they follow the disk keys (swapping makes the memory bar pulse) |
 | ← | major page faults | a program had to wait for a page to come from disk |
 | → | page allocations | lit above 256 MiB/s; at idle it only blinks now and then |
 | numpad | GPU usage | fills from the bottom row up |
-| Esc | heartbeat | beats faster and redder with CPU load; freezes if `ckb-monitor` dies |
+| Esc | heartbeat | beats faster and redder with CPU load; goes dark with every meter when `ckb-monitor` stops, and freezes if it hangs |
 | Stop, Prev, Play, Next | microphones | a violet level bar for whichever mic is loudest ([below](#the-microphone-keys)) |
 | every other key | faint white | the keys' base color, under everything else ([below](#the-ckb-next-profile)) |
 
@@ -174,7 +226,12 @@ device and zone (`"*"` for every zone of the device) and what it shows:
   LEDs, for a header OpenRGB sizes longer than the strip on it
 
 `ckb-monitor.py --rgb-list` prints OpenRGB's devices and zones next to what
-each one shows. LEDs that `RGB_LAYOUT` doesn't mention are left alone.
+each one shows. A device that `RGB_LAYOUT` names is switched to Direct mode,
+and its LEDs that `RGB_LAYOUT` doesn't mention keep the colors they had when
+`ckb-monitor` connected: their own effects stop. Devices it doesn't name are
+left alone. A mistake in `RGB_LAYOUT` (a metric that doesn't exist, a line
+that is too short) is named in the log, and the case lighting stays off until
+it is fixed.
 [`machines/PuterVIIII`](machines/PuterVIIII/) has a worked example: a
 motherboard, a cooler, a strip in bands and a front panel strip as a gradient.
 
@@ -186,7 +243,8 @@ motherboard, a cooler, a strip in bands and a front panel strip as a gradient.
 | case | a board sensor labeled as the case air (System, SYSTIN, Ambient, Case, Motherboard); without one, the hottest NVMe drive (30–70 °C) | 25 °C | 50 °C |
 
 `TEMP_SCALE` holds both ends of each scale, and `SENSOR_OVERRIDES` picks a
-sensor by hand. Both are best set in the machine's settings: the red ends to
+sensor by hand; one that isn't there is reported in the log, and the sensor is
+picked as usual. Both are best set in the machine's settings: the red ends to
 the highest readings the machine reaches under full load, so that at its
 hottest the lights are red and pulsing. `ckb-monitor.py --temps` shows what
 each light reads and from where.
@@ -289,6 +347,40 @@ The windows open from the left, a quarter of a second apart
 - In a Wayland session elecdex can't choose a monitor, so only its own profile
   opens there.
 
+## The screensaver
+
+<img src="docs/codestream.webp" width="100%" alt="codestream typing out its own source: highlighted Python above, the block in progress in plain gray, and a load meter in the corner">
+
+`Screensavers/codestream.py` fills the screen with source code the way a busy
+machine prints console output. While its pretend load is low the code pours
+out fast and smooth. As the load climbs it slows down, stalls, and lets
+held-back output out in bursts of whole lines. Each block of code arrives in
+plain gray and is syntax-highlighted in a quick sweep once it is complete. The
+meter in the corner shows the load over the last 24 seconds, the speed, and
+whether the output is streaming, line-buffered or stalled.
+
+- **What it shows:** `SOURCES`, in the machine's `codestream.settings.py`:
+  folders, git URLs, or GitHub `owner/name`, mixed together, one file (or a
+  part of a long one) at a time. Repositories are cloned (latest commit only)
+  into `~/.cache/desktop-aura/codestream/` and updated once a week. Without
+  `SOURCES`, it shows this repo. Nothing in them is run: files are only read
+  and colored. Lockfiles, minified files, data and prose (`.json`, `.md`,
+  `.txt`, …), hidden folders and files over 256 KB are skipped.
+- **In xscreensaver:** `setup.sh` adds it to xscreensaver's list as
+  *Codestream*, once, and leaves your choice alone. To use it, open
+  `xscreensaver-settings`, set *Mode* to *Only One Screen Saver* and pick
+  Codestream. Each monitor gets a copy of its own, showing different files.
+- **In a window:** `~/.config/codestream.py` (Esc or q closes it).
+  `--geometry 1920x1080+0+0` runs it full-screen at that spot, and `--list`
+  prints the files it would show.
+- **Settings:** any constant at the top of `codestream.py`: `STYLE` (any
+  [Pygments style](https://pygments.org/styles/)), `FAST_CPS` and `SLOW_CPS`,
+  `LINES_ON_SCREEN` (the font size), `SHOW_LOAD`. `machines/template` has
+  examples.
+
+It draws with Tk, so it needs no 3D graphics, and it takes about a tenth of one
+CPU core per monitor.
+
 ## Machines
 
 Each machine's folder, `machines/<name>`, holds what belongs to it alone
@@ -299,6 +391,7 @@ Each machine's folder, `machines/<name>`, holds what belongs to it alone
 | `machine.conf` | what `setup.sh` installs on it besides the rest: the it87 driver (`IT87=yes`), more apt packages (`EXTRA_PACKAGES`) |
 | `ckb-monitor.settings.py` | its case lights (`RGB_LAYOUT`), temperature scales and sensors: any `ckb-monitor.py` constant |
 | `elecdex-monitors.settings.py` | which monitor opens which elecdex profile (`SCREENS`) |
+| `codestream.settings.py` | what the screensaver shows (`SOURCES`), its colors and pace |
 | `ckb-next/`, `openrgb/`, `elecdex/profiles/` | the profiles `./setup.sh --save-profile` saved from it |
 
 The settings files are Python: `NAME = value` lines that replace the constants
@@ -309,8 +402,23 @@ scripts in `~/.config`.
 `--machine NAME` picked another, which it then keeps using. On a computer with
 no folder yet, it makes one as a copy of `machines/template` and carries on
 with the defaults: no case lighting and no it87 driver until the settings say
-so. Fill them in, save your profiles into the folder and commit it. A fork's
+so, and a screensaver that shows this repo. Fill them in, save your profiles into the folder and commit it. A fork's
 machines go here too, next to the others.
+
+## Desktop tools
+
+`setup.sh` also installs a few tools that make a machine like this easier to
+look after. Nothing in Desktop-Aura needs them:
+
+| Tool | For |
+|---|---|
+| `timeshift` | system snapshots: take one before a driver or kernel change |
+| `smartmontools`, `nvme-cli` | disk health: `sudo smartctl -a /dev/sda`, `sudo nvme smart-log /dev/nvme0` |
+| `ddcutil` | monitor settings over the cable: `ddcutil detect` lists the monitors, `ddcutil --display 1 setvcp 10 70` sets one's brightness to 70 |
+| `wmctrl`, `xdotool` | moving, resizing and focusing windows from scripts |
+| `shellcheck` | finds mistakes in shell scripts |
+
+A machine's `EXTRA_PACKAGES`, in its `machine.conf`, adds more.
 
 ## Install
 
@@ -326,8 +434,9 @@ In order, it:
 
 1. picks the [machine's folder](#machines), making it from `machines/template`
    if it is new, and reads its `machine.conf`
-2. installs ckb-next's build dependencies, DKMS, lm-sensors and
-   pulseaudio-utils (elecdex runs its `pactl` and `parec`) with apt, plus the
+2. installs with apt: ckb-next's build dependencies, DKMS, lm-sensors,
+   pulseaudio-utils (elecdex runs its `pactl` and `parec`), Tk, Pygments and
+   `xwininfo` (the screensaver), the [desktop tools](#desktop-tools), and the
    machine's `EXTRA_PACKAGES`
 3. builds and installs [ckb-next](https://github.com/ckb-next/ckb-next) 0.6.2
    from source, unless that version or newer is already installed
@@ -359,12 +468,14 @@ In order, it:
     the tray is up, and elecdex to open on every monitor at login, with the
     machine's `SCREENS`; starts ckb-next and OpenRGB now if they aren't
     running, and opens elecdex on any monitor that doesn't have it
-12. installs `ckb-monitor.py` and the machine's settings for it to `~/.config/`,
+12. installs the [screensaver](#the-screensaver) and the machine's settings for
+    it to `~/.config/`, and adds it to xscreensaver's list
+13. installs `ckb-monitor.py` and the machine's settings for it to `~/.config/`,
     and enables `Desktop-Aura.service`
 
 | Option | Does |
 |---|---|
-| `--user` | only steps 1 and 8–12, with no sudo. Use it after a `git pull`, or after editing a script or the machine's settings. |
+| `--user` | only steps 1 and 8–13, with no sudo. Use it after a `git pull`, or after editing a script or the machine's settings. |
 | `--profile` | replaces your ckb-next profile and OpenRGB settings with the ones saved in the machine's folder (yours are backed up next to them). ckb-next is closed and restarted for it; quit OpenRGB first. |
 | `--save-profile` | copies your current ckb-next profile, OpenRGB settings and each monitor's elecdex settings and layouts into the machine's folder, so you can commit them |
 | `--machine NAME` | uses `machines/NAME` from now on, on this computer; combines with the others |
@@ -395,6 +506,8 @@ systemctl --user disable Desktop-Aura     # don't start at login
   commit the machine's folder.
 - **Reopen elecdex windows you closed:** `~/.config/elecdex-monitors.py`. It
   opens only the ones that are closed.
+- **Watch the screensaver:** `~/.config/codestream.py` in a window, or
+  `xscreensaver-command -activate` to start xscreensaver now.
 - **Stop autostarting ckb-next, OpenRGB or elecdex:** delete its file in
   `~/.config/autostart/`. For ckb-next you can also untick "Start ckb-next at
   login" in its settings.
@@ -406,8 +519,9 @@ systemctl --user disable Desktop-Aura     # don't start at login
   below Pipe covers it.
 - **Nothing lights, and the log says "Waiting for /tmp/ckbpipe000":** ckb-next
   isn't running, or the current mode has no Pipe animation.
-- **The meters froze and Esc stopped beating:** `ckb-monitor` has stopped.
-  Run `systemctl --user start Desktop-Aura`.
+- **The meters went dark and Esc stopped beating:** `ckb-monitor` has stopped
+  (its log says why). Run `systemctl --user start Desktop-Aura`. If they froze
+  lit instead, it hung: `systemctl --user restart Desktop-Aura`.
 - **The profile is still called Demo:** `setup.sh` hasn't run since this
   version. Run `./setup.sh --user`, and check that it prints "renamed
   Desktop-Aura".
@@ -442,6 +556,12 @@ systemctl --user disable Desktop-Aura     # don't start at login
   them to hold still for 2 seconds (`SETTLE_SECONDS`), which you can raise.
 - **OpenRGB starts twice at login:** OpenRGB's own Start at Login setting is
   on as well. Turn one off; `setup.sh` steps aside when OpenRGB's own is on.
+- **Codestream isn't in xscreensaver's list:** `setup.sh` only adds it to an
+  existing `~/.xscreensaver`. Open `xscreensaver-settings` once, which makes
+  that file, then run `./setup.sh --user`.
+- **The screensaver shows a "git clone:" line:** that repository couldn't be
+  cloned (no network, a private repository, or a typo in `SOURCES`). The other
+  sources still show, and it tries again the next time it starts.
 - **`setup.sh` uses the wrong machine's folder:** its first step names the
   folder. `./setup.sh --machine NAME` picks the right one.
 
@@ -456,6 +576,7 @@ systemctl --user disable Desktop-Aura     # don't start at login
 | `autostart/desktop-aura-openrgb.desktop` | `~/.config/autostart/` (unless OpenRGB's own Start at Login is on) |
 | `autostart/elecdex.desktop` | `~/.config/autostart/`, with your home folder filled in |
 | `elecdex/elecdex-monitors.py` | `~/.config/elecdex-monitors.py`, with the path of the machine's `elecdex/profiles/` filled in |
+| `Screensavers/codestream.py` | `~/.config/codestream.py`, with the repo's path filled in, and a line in `~/.xscreensaver`'s program list |
 | `ckb-next/aura-profile.py` | not installed: `setup.sh` runs it to set up the Desktop-Aura profile |
 | `openrgb/aura-openrgb.py` | not installed: `setup.sh` runs it to have OpenRGB load the Desktop-Aura profile |
 | `it87/` (the driver's source) | `/usr/src/it87-v2.0-28-g894c410-aura1/`, which DKMS builds into the kernel's modules (`IT87=yes` only) |
@@ -463,16 +584,19 @@ systemctl --user disable Desktop-Aura     # don't start at login
 | `machines/<name>/machine.conf` | not installed: `setup.sh` reads it |
 | `machines/<name>/ckb-monitor.settings.py` | `~/.config/ckb-monitor.settings.py` |
 | `machines/<name>/elecdex-monitors.settings.py` | `~/.config/elecdex-monitors.settings.py` |
+| `machines/<name>/codestream.settings.py` | `~/.config/codestream.settings.py` |
 | `machines/<name>/ckb-next/ckb-next.conf` | `~/.config/ckb-next/` (only if missing, or with `--profile`) |
 | `machines/<name>/openrgb/OpenRGB.json`, `Configuration.json` | `~/.config/OpenRGB/` (only if missing, or with `--profile`) |
 | `machines/<name>/elecdex/profiles/` | not installed: the launcher makes a missing elecdex profile from its saved copy here |
 | `machines/template/` | not installed: a new machine's folder starts as a copy of it |
+| `docs/` | not installed: the pictures in this README |
 
 A machine's `ckb-next/ckb-next.conf` is keyed by the keyboard's serial number,
 so it applies to the same keyboard on any machine. That serial is visible to
 anyone who can see this repo, and so are the motherboard controller's serial
 and USB location in `openrgb/Configuration.json`, the web pages in the elecdex
-layouts (`elecdex/profiles/`) and the machine's name.
+layouts (`elecdex/profiles/`), the screensaver's `SOURCES` and the machine's
+name.
 
 ## Credits
 
@@ -482,4 +606,6 @@ lighting, and [elecdex](https://github.com/kurouna/elecdex) (GPL-3.0) is by
 kurouna. All three are downloaded from their own projects by `setup.sh`, not
 stored here. The [it87](https://github.com/frankcrawford/it87) driver (GPL-2.0)
 reads the board's sensors; `it87/` is a copy of it, with its license in
-`it87/COPYING`.
+`it87/COPYING`. [Pygments](https://pygments.org) (BSD-2-Clause) colors the
+screensaver's code, and [XScreenSaver](https://www.jwz.org/xscreensaver/) by
+Jamie Zawinski runs it; both come from Ubuntu's packages.
