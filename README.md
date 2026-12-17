@@ -9,7 +9,7 @@
 ![Python 3](https://img.shields.io/badge/Python-3-3776AB?logo=python&logoColor=white)
 ![one setup script](https://img.shields.io/badge/setup-one%20script-4EAA25?logo=gnubash&logoColor=white)
 
-<img src="docs/keyboard.svg" width="100%" alt="A full-size keyboard lit by Desktop-Aura: F1 to F7 yellow for CPU, 1 to 4 green for memory, the bottom of the numpad green for the GPU, Ins, PgUp, End and PgDn lit for disk activity, Esc red for the heartbeat, and two media keys violet for the microphone level">
+<img src="docs/keyboard.svg" width="100%" alt="A full-size keyboard lit by Desktop-Aura: F1 to F7 yellow for CPU, 1 to 4 green for memory, the bottom of the numpad green for the GPU, Ins, PgUp, End and PgDn lit for disk activity, Esc red for the heartbeat, and two media keys violet for the microphone level. Across the top: the profile switch and the two logo lights in ckb-next's rainbow shimmer, the brightness, Windows lock and mute buttons, and the volume roller">
 
 </div>
 
@@ -88,7 +88,7 @@ lights`, `aura config fans`. [Install](#install) has every step.
 [Machines](#machines) ·
 [Desktop tools](#desktop-tools) · [Install](#install) ·
 [Day to day](#day-to-day) · [Troubleshooting](#troubleshooting) ·
-[Files](#files) · [Credits](#credits)
+[Files](#files) · [Credits](#credits) · [License](#license)
 
 ## What it needs
 
@@ -114,7 +114,9 @@ lights`, `aura config fans`. [Install](#install) has every step.
 
 The picture at the top is one moment: CPU at 58%, memory at 40%, the GPU's
 bottom two rows, NVMe and disk activity, a heartbeat, and a mic level, over
-the faint white every key rests at.
+the faint white every key rests at. The keyboard is a K70 RGB MK.2, top strip
+included: the profile switch and the logo shimmer through ckb-next's rainbow,
+and the brightness, Windows lock and mute buttons keep their own indicators.
 
 Each meter is a bar of whole keys. Every key up to the value is fully lit and
 the rest are off, so the bar adds up from its first key, and the whole bar
@@ -142,6 +144,8 @@ rate, on a log scale.
 | Esc | heartbeat | beats faster and redder with CPU load; goes dark with every meter when `ckb-monitor` stops, and freezes if it hangs |
 | Stop, Prev, Play, Next | microphones | a violet level bar for whichever mic is loudest ([below](#the-microphone-keys)) |
 | every other key | faint white | the keys' base color, under everything else ([below](#the-ckb-next-profile)) |
+| profile switch, logo | rainbow | ckb-next's Shimmer animation, not a meter |
+| brightness, Windows lock, Mute | their indicators | ckb-next lights them to show the brightness level, the Windows key lock and the mute state; the volume roller has no light |
 
 When it starts, every meter sweeps up and back down once, which is also a quick
 check that every key lights. Colors, speeds and full-scale points are constants
@@ -163,7 +167,9 @@ time, it also cleans the profile up:
 - it renames ckb-next's *Demo* profile to Desktop-Aura
 - it removes Demo's other modes (*Music*, *Breathing*, *Trippy*), so the
   profile switch key can't leave the meters behind. Modes you made are kept.
-- it sets every key's base color to a 7% white (`#121212`)
+- it sets every key's base color to a 7% white (`#121212`), except the
+  brightness, Windows lock and Mute buttons, which are left to their
+  indicators
 - it makes the Spectrum layer's black background transparent, so it no longer
   hides the base color on the letter keys
 
@@ -470,7 +476,7 @@ It errs toward cooling:
 - If the BIOS takes a fan back (after a suspend, say), it is taken again.
 
 ```bash
-~/Desktop/Desktop-Aura/fans/aura-fans.py --status   # each fan: RPM, speed, what each curve asks, and why
+fans/aura-fans.py --status                          # each fan: RPM, speed, what each curve asks, and why (no sudo)
 systemctl status Desktop-Aura-fans                  # is it running?
 journalctl -u Desktop-Aura-fans -f                  # its log
 sudo systemctl stop Desktop-Aura-fans               # the BIOS takes the fans back
