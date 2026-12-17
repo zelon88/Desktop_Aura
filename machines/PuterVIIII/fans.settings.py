@@ -65,15 +65,19 @@ FANS = {
     "GPU_FAN": {"nvidia": 0, "min": 30,
                 "curves": {"gpu": [(50, 30), (60, 40), (70, 60), (76, 85), (80, 100)]}},
     # The GTX 670's own fans, through nouveau, which allows 20-100%. The 670
-    # only drives monitors, so its fans work for the 1660 Ti too: they move
-    # air through the cards' corner of the case while the 1660 Ti is busy,
-    # like the case fans, full by 80 °C, when the 1660 Ti's own fan is.
-    # Its own curve: 27% (what nouveau's curve gave it, 930 RPM) on the
-    # desktop, full by 87 °C, under nouveau's own boost to 100% at 90 °C.
-    # Optional: left out in a boot without nouveau. With nouveau but no
-    # temperature from it, the fan runs flat out; without the 1660 Ti's, it
-    # follows its own card alone.
+    # only drives monitors, so its fans are the 1660 Ti's echo, tuned for
+    # sound more than air: once the 1660 Ti is clearly working (68 °C and
+    # up) they wait 3 s (lag), spool up to full over about 9 s (rise, %/s),
+    # and when the work is done they wind down over about a minute (fall),
+    # like a turbine. 100% is about 4,400 RPM.
+    # Their own curve still guards the 670 itself: 27% (what nouveau's curve
+    # gave it, 930 RPM) on the desktop, full by 87 °C, under nouveau's own
+    # boost to 100% at 90 °C. A panic or a failsafe skips the lag and the
+    # spool-up. Optional: left out in a boot without nouveau. With nouveau
+    # but no temperature from it, the fans run flat out; without the
+    # 1660 Ti's, they follow their own card alone.
     "GPU2_FAN": {"chip": "nouveau", "pwm": 1, "min": 25, "optional": True,
+                 "lag": 3, "rise": 8, "fall": 1.2,
                  "curves": {"gpu2": [(50, 27), (65, 40), (75, 60), (82, 85), (87, 100)],
-                            "gpu": [(60, 27), (68, 45), (75, 70), (80, 100)]}},
+                            "gpu": [(68, 27), (74, 100)]}},
 }

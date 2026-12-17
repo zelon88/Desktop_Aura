@@ -437,8 +437,10 @@ highest speed any of them asks for. On PuterVIIII the CPU fans follow the CPU;
 the two case fans follow the CPU, both GPUs, the air in the case and the
 VRMs; the chipset fan follows the chipset; the GTX 1660 Ti's own fan follows
 the GTX 1660 Ti, through the NVIDIA driver; and the GTX 670's, through
-nouveau, follows both cards: the 670 only drives monitors, so its fans help
-move the 1660 Ti's heat while it works:
+nouveau, follows both cards. The 670 only drives monitors, so its fans are
+the 1660 Ti's echo, tuned for sound more than air: when the 1660 Ti gets to
+work they wait 3 seconds, spool up to full over about 9, and wind down over
+about a minute once it's done, like a turbine:
 
 ```python
 "SYS_FAN1": {"chip": "it8688_4008090b", "pwm": 2, "min": 25, "curves": {
@@ -448,9 +450,10 @@ move the 1660 Ti's heat while it works:
     "vrm":  [(75, 25), (95, 100)]}},
 "GPU_FAN":  {"nvidia": 0, "min": 30, "curves": {
     "gpu":  [(50, 30), (60, 40), (70, 60), (76, 85), (80, 100)]}},
-"GPU2_FAN": {"chip": "nouveau", "pwm": 1, "min": 25, "optional": True, "curves": {
+"GPU2_FAN": {"chip": "nouveau", "pwm": 1, "min": 25, "optional": True,
+             "lag": 3, "rise": 8, "fall": 1.2, "curves": {
     "gpu2":   [(50, 27), (65, 40), (75, 60), (82, 85), (87, 100)],
-    "gpu":    [(60, 27), (68, 45), (75, 70), (80, 100)]}},
+    "gpu":    [(68, 27), (74, 100)]}},
 ```
 
 A fan is a header on the board (`chip`, the sensor chip's hwmon name, and
@@ -459,7 +462,10 @@ A fan is a header on the board (`chip`, the sensor chip's hwmon name, and
 `"nvidia": N`, the fans of NVIDIA GPU N, set through the driver's NVML
 library. The card's own curve on PuterVIIII's GTX 1660 Ti ran its fan at
 only 66-70% at 84-88 °C, so a long load reached the 87 °C panic line; this
-curve has it flat out by 80 °C. A fan marked `"optional": True` is left out
+curve has it flat out by 80 °C. A fan can keep its own pace: `"lag"` follows
+the curves that many seconds late, and `"rise"` and `"fall"` (percent a
+second) replace the speeds every fan speeds up and slows down at. A fan
+marked `"optional": True` is left out
 when its chip isn't there as the service starts (a card whose driver isn't
 loaded, say), and the other fans are controlled as usual; any other missing
 fan keeps the service from starting, so the BIOS keeps every fan.
@@ -481,7 +487,9 @@ It errs toward cooling:
   says so.
 - No fan goes below its `min`, or below the slowest speed `--calibrate`
   measured it keeps turning at, plus a margin.
-- Fans speed up fast and slow down gently, so they don't hunt.
+- Fans speed up fast and slow down gently, so they don't hunt. A fan with
+  its own pace (a lag, a slow spool-up) drops it for a panic, a failsafe or
+  a stall: those speed it up at once.
 - If the BIOS takes a fan back (after a suspend, say), it is taken again.
 
 ```bash

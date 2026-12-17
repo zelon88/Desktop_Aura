@@ -27,7 +27,9 @@ Safety
   - No fan goes below its "min", or below what --calibrate measured it needs
     to keep turning, plus a margin.
   - A fan that stops turning while it should spin is run flat out and logged.
-  - Fans speed up fast and slow down gently, so they don't hunt.
+  - Fans speed up fast and slow down gently, so they don't hunt. A fan can
+    have its own pace ("lag", "rise", "fall"), but a panic, a failsafe or a
+    stall skips its lag and speeds it up at RISE_PER_SECOND at least.
   - If the BIOS takes a fan back (after a suspend, say), it is taken again.
 
 Usage
@@ -52,6 +54,7 @@ never run, since this runs as root). Any UPPER_CASE name below can be set.
 
 import argparse
 import ast
+import collections
 import copy
 import ctypes
 import fcntl
@@ -98,6 +101,9 @@ PANIC_HOLD = 20.0          # seconds, at least, that a panic keeps every fan fla
 #                                           driver shows the same way (nouveau, amdgpu)
 #    "curves": {sensor: [(°C, percent), ...]},
 #    "min": percent, "max": percent,        optional, default 20 and 100
+#    "lag": seconds,                        optional: follow the curves this late
+#    "rise": %/s, "fall": %/s,              optional: its own RISE_PER_SECOND and
+#                                           FALL_PER_SECOND (a slow rise is a spool-up)
 #    "optional": True}                      optional: left out, not an error,
 #                                           when its chip is missing at start
 # or, for an NVIDIA card's own fans (all of them, at one speed; the driver
@@ -188,6 +194,11 @@ def check_settings(settings):
                 problems.append(f"fan {name}: the {sensor} curve's temperatures must rise")
             if any(not 0 <= p <= 100 for _, p in points):
                 problems.append(f"fan {name}: the {sensor} curve's percentages must be 0-100")
+        for key, low, what in (("lag", 0, "seconds, 0 or more"), ("rise", 0.1, "percent a second, 0.1 or more"),
+                               ("fall", 0.1, "percent a second, 0.1 or more")):
+            value = fan.get(key, low)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value < low:
+                problems.append(f"fan {name}: {key} must be a number of {what}")
         if not 0 <= fan.get("min", 20) <= fan.get("max", 100) <= 100:
             problems.append(f"fan {name}: needs 0 <= min <= max <= 100")
     for name in settings["PANIC"]:
@@ -417,6 +428,13 @@ class Fan:
         self.stalled_since = None
         self.stalled = False
         self.reason = ""
+        # Its pace: the curves' answer lag seconds late, followed up and down
+        # at these rates. A panic, a failsafe or a stall (urgent) skips both.
+        self.lag = float(spec.get("lag", 0))
+        self.rise = float(spec.get("rise", RISE_PER_SECOND))
+        self.fall = float(spec.get("fall", FALL_PER_SECOND))
+        self.past = collections.deque()   # (time, percent, why): the curves' recent answers
+        self.urgent = False
         if spec.get("chip") in CARD_DRIVERS:
             # A card's driver reports the speed it set, even on its own curve.
             self.mode_names = {**Fan.mode_names, AUTOMATIC: f"{spec['chip']} driver's curve"}
@@ -502,7 +520,9 @@ class Fan:
         return 100.0
 
     def target(self, sensors, now, panic):
-        """(percent the curves ask for, why)."""
+        """(percent the curves ask for, why), lag seconds late. A panic, a
+        failsafe or a stall is never late: self.urgent says it is one."""
+        self.urgent = True
         if panic:
             return 100.0, panic
         wanted, why = 0.0, ""
@@ -518,7 +538,19 @@ class Fan:
                 wanted, why = percent, f"{sensor_name} {sensor.value:.0f}°C"
         if self.stalled:
             return 100.0, "stalled"
-        return min(self.maximum, max(self.minimum, wanted)), why
+        self.urgent = False
+        return self.trail(now, min(self.maximum, max(self.minimum, wanted)), why)
+
+    def trail(self, now, percent, why):
+        """The curves' answer as it was lag seconds ago: the newest one that
+        old (at first, the oldest there is)."""
+        if self.lag <= 0:
+            return percent, why
+        self.past.append((now, percent, why))
+        while len(self.past) > 1 and self.past[1][0] <= now - self.lag:
+            self.past.popleft()
+        _, percent, why = self.past[0]
+        return percent, f"{why}, {self.lag:g} s behind" if why else why
 
     def take(self):
         """Switch to manual control, remembering how it was."""
@@ -655,6 +687,7 @@ class NvidiaFan(Fan):
         # case fans, means the card isn't answering, so run it flat out.
         for sensor_name in self.curves:
             if sensors[sensor_name].failed(now):
+                self.urgent = True
                 return float(FAILSAFE_PERCENT), f"{sensor_name} unreadable"
         return super().target(sensors, now, panic)
 
@@ -751,12 +784,14 @@ class Panic:
         return self.reason
 
 
-def slew(current, target, dt):
+def slew(current, target, dt, rise=None, fall=None):
+    """current moved toward target by at most rise (up) or fall (down)
+    percent a second."""
     if current is None:
         return target
     if target > current:
-        return min(target, current + RISE_PER_SECOND * dt)
-    return max(target, current - FALL_PER_SECOND * dt)
+        return min(target, current + (RISE_PER_SECOND if rise is None else rise) * dt)
+    return max(target, current - (FALL_PER_SECOND if fall is None else fall) * dt)
 
 
 def save_state(fans):
@@ -852,7 +887,8 @@ def run(sysfs, dry_run):
             panic = panic_state.update(sensors, now)
             for fan in fans:
                 target, fan.reason = fan.target(sensors, now, panic)
-                duty = slew(fan.duty, target, dt)
+                rise = max(fan.rise, RISE_PER_SECOND) if fan.urgent else fan.rise
+                duty = slew(fan.duty, target, dt, rise, fan.fall)
                 if dry_run:
                     fan.duty = duty
                 else:
