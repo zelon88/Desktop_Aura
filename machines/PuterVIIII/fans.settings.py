@@ -1,5 +1,5 @@
 # Fan control for PuterVIIII (GIGABYTE X570 AORUS ULTRA, Ryzen 7 2700X with a
-# Wraith Prism, GTX 1660 Ti). setup.sh installs this file as
+# Wraith Prism, GTX 1660 Ti, whose own fan it sets too). setup.sh installs this file as
 # /etc/desktop-aura/fans.settings.py and restarts the Desktop-Aura-fans service.
 # Only plain values here (numbers, text, lists, dicts): the controller runs as
 # root, so it reads this file and never runs it.
@@ -53,4 +53,9 @@ FANS = {
     # starts there (calibrated: it turns down to 10%).
     "PCH_FAN": {"chip": "it8688_4008090b", "pwm": 4, "min": 15,
                 "curves": {"chipset": [(52, 18), (60, 35), (68, 65), (75, 100)]}},
+    # The GTX 1660 Ti's own fan. Its card runs it at about 45% at the desktop
+    # but only 66-70% at 84-88 °C, so a long game reached the 87 °C panic
+    # line; this curve is full by 80 °C. The driver allows 27-100%.
+    "GPU_FAN": {"nvidia": 0, "min": 30,
+                "curves": {"gpu": [(50, 30), (60, 40), (70, 60), (76, 85), (80, 100)]}},
 }

@@ -2,15 +2,17 @@
 """
 aura-fans: Desktop-Aura's fan control.
 
-Sets the motherboard's fan speeds from temperature curves: each fan follows one
-or more sensors (CPU, GPU, case, chipset, ...), each through its own curve, and
-runs at the highest speed any of them asks for. That lets the case fans speed
-up for a hot GPU, which the BIOS can't see.
+Sets the motherboard's fan speeds, and an NVIDIA card's own fans, from
+temperature curves: each fan follows one or more sensors (CPU, GPU, case,
+chipset, ...), each through its own curve, and runs at the highest speed any
+of them asks for. That lets the case fans speed up for a hot GPU, which the
+BIOS can't see, and the GPU's fan keep it cooler than the card's own curve.
 
 It runs as root, as the Desktop-Aura-fans system service, with its settings
 in /etc/desktop-aura/fans.settings.py (setup.sh installs the machine's
 machines/<name>/fans.settings.py there). When it stops, for any reason, the
-fans go back to the BIOS's own control: the service runs `--restore` after it.
+fans go back to the BIOS's own control, and a card's fans to the card's: the
+service runs `--restore` after it.
 
 Safety
   - A sensor that can't be read for SENSOR_GRACE seconds runs the fans that
@@ -29,7 +31,7 @@ Usage
   aura-fans.py --dry-run         run the control loop, printing instead of
                                  setting anything (no root needed)
   aura-fans.py                   run the control loop (root; the service does)
-  aura-fans.py --restore         give the fans back to the BIOS (root)
+  aura-fans.py --restore         give the fans back to the BIOS and the card (root)
   aura-fans.py --calibrate [FAN ...]
                                  measure how slow each fan can turn (root; stop
                                  the service first). Takes about 90 s a fan.
@@ -86,9 +88,15 @@ PANIC_RELEASE = 4          # °C under its PANIC line a sensor must fall before 
 PANIC_HOLD = 20.0          # seconds, at least, that a panic keeps every fan flat out
 
 # The fans: {name: fan}. A fan is
-#   {"chip": hwmon name, "pwm": N,          its pwmN (and fanN for its speed)
+#   {"chip": hwmon name, "pwm": N,          its pwmN (and fanN for its speed): a
+#                                           board's header, or a card's fan its
+#                                           driver shows the same way (nouveau, amdgpu)
 #    "curves": {sensor: [(°C, percent), ...]},
 #    "min": percent, "max": percent}        optional, default 20 and 100
+# or, for an NVIDIA card's own fans (all of them, at one speed; the driver
+# sets the lowest speed allowed, and the card's own curve takes them back
+# whenever the controller stops):
+#   {"nvidia": N, "curves": ..., "min": ..., "max": ...}   N: the GPU's index, 0 for the first
 # A curve is straight lines between its points, flat beyond the ends; the fan
 # runs at the highest of its curves.
 FANS = {}
@@ -102,6 +110,7 @@ DEFAULTS = {name: value for name, value in globals().items() if name.isupper()}
 HWMON = "/sys/class/hwmon"
 SERVICE = "Desktop-Aura-fans"
 FULL, MANUAL, AUTOMATIC = 0, 1, 2   # it87's pwmN_enable: full speed, set by hand, the chip's curve
+NVML_FAN_POLICY_MANUAL = 1
 
 
 def say(message):
@@ -149,8 +158,12 @@ def check_settings(settings):
                                               or spec.get("nvidia")):
             problems.append(f"sensor {name}: needs chip and label or input, or nvidia")
     for name, fan in fans.items():
-        if not isinstance(fan, dict) or "chip" not in fan or not isinstance(fan.get("pwm"), int):
-            problems.append(f"fan {name}: needs chip and pwm (a number)")
+        nvidia = isinstance(fan, dict) and "nvidia" in fan
+        if nvidia and (not isinstance(fan["nvidia"], int) or isinstance(fan["nvidia"], bool) or fan["nvidia"] < 0):
+            problems.append(f"fan {name}: nvidia is the GPU's index, a number (0 for the first)")
+            continue
+        if not nvidia and (not isinstance(fan, dict) or "chip" not in fan or not isinstance(fan.get("pwm"), int)):
+            problems.append(f"fan {name}: needs chip and pwm (a number), or nvidia")
             continue
         curves = fan.get("curves") or {}
         if not curves:
@@ -257,6 +270,32 @@ class Nvidia:
             return False
         self.lib, self.handles = lib, handles
         return True
+
+    def handle(self, index):
+        if not self.start() or index >= len(self.handles):
+            return None
+        return self.handles[index]
+
+    def error(self, code):
+        self.lib.nvmlErrorString.restype = ctypes.c_char_p
+        return (self.lib.nvmlErrorString(code) or b"error %d" % code).decode()
+
+    def fan_count(self, handle):
+        count = ctypes.c_uint()
+        if self.lib.nvmlDeviceGetNumFans(handle, ctypes.byref(count)) != 0:
+            return 0
+        return count.value
+
+    def default_fans(self, index):
+        """Give GPU index's fans back to the card's own curve. "" or why not."""
+        handle = self.handle(index)
+        if handle is None:
+            return "no NVML (the NVIDIA driver)"
+        for k in range(self.fan_count(handle)):
+            code = self.lib.nvmlDeviceSetDefaultFanSpeed_v2(handle, k)
+            if code != 0:
+                return self.error(code)
+        return ""
 
     def temperature(self):
         if not self.start():
@@ -371,11 +410,37 @@ class Fan:
         self.stalled = False
         self.reason = ""
 
+    mode_names = {FULL: "full speed", MANUAL: "set by hand", AUTOMATIC: "BIOS curve"}
+    estimates = True          # current_percent() guesses from the RPM when not set by hand
+
+    def where(self):
+        return f"{self.spec['chip']} pwm{self.spec['pwm']}"
+
+    def problem(self):
+        """Why it can't be controlled, or ""."""
+        if not self.locate():
+            return f"no {self.spec['chip']} sensor chip"
+        if not os.path.exists(self.pwm_path("_enable")):
+            return f"{self.spec['chip']} has no pwm{self.spec['pwm']}"
+        return ""
+
     def locate(self):
         if self.folder and os.path.exists(self.pwm_path()):
             return self.folder
         self.folder = find_chip(self.spec["chip"], self.sysfs)
         return self.folder
+
+    @property
+    def scale(self):
+        """The register's full-speed value: 255, or pwmN_max where the driver
+        has one (nouveau counts 0-100)."""
+        try:
+            return read_number(self.pwm_path("_max")) if self.locate() else 255
+        except (OSError, ValueError):
+            return 255
+
+    def register(self, percent):
+        return round(percent * self.scale / 100)
 
     def pwm_path(self, suffix=""):
         return os.path.join(self.folder or "", f"pwm{self.spec['pwm']}{suffix}")
@@ -401,7 +466,7 @@ class Fan:
         if self.mode() not in (MANUAL, None):
             return self.percent_for_rpm(self.rpm())
         try:
-            return read_number(self.pwm_path()) * 100 / 255 if self.locate() else None
+            return read_number(self.pwm_path()) * 100 / self.scale if self.locate() else None
         except (OSError, ValueError):
             return None
 
@@ -447,18 +512,18 @@ class Fan:
         if something switched it out of manual mode."""
         if not self.locate():
             return
-        value = round(percent * 255 / 100)
+        value, full = self.register(percent), self.scale
         mode = self.mode()
         # it87 reports a fan set by hand to 255 as "full speed" (mode 0) on
         # some chips: that is still ours, though leaving 255 needs manual mode.
-        at_full = mode == FULL and self.duty is not None and round(self.duty * 255 / 100) >= 255
+        at_full = mode == FULL and self.duty is not None and self.register(self.duty) >= full
         if mode != MANUAL and not at_full:
             say(f"{self.name}: was switched to mode {mode}; taking it back")
             write_number(self.pwm_path("_enable"), MANUAL)
             self.written_at = 0.0
-        elif at_full and value < 255:
+        elif at_full and value < full:
             write_number(self.pwm_path("_enable"), MANUAL)
-        if self.duty is None or round(self.duty * 255 / 100) != value or now - self.written_at >= REFRESH_SECONDS:
+        if self.duty is None or self.register(self.duty) != value or now - self.written_at >= REFRESH_SECONDS:
             write_number(self.pwm_path(), value)
             self.written_at = now
         self.duty = percent
@@ -486,6 +551,121 @@ class Fan:
         elif not self.stalled and now - self.stalled_since >= STALL_SECONDS:
             self.stalled = True
             say(f"{self.name}: 0 RPM for {STALL_SECONDS:.0f} s at {self.duty:.0f}%: stalled? Running it flat out")
+
+
+class FanSpeedInfo(ctypes.Structure):
+    _fields_ = [("version", ctypes.c_uint), ("fan", ctypes.c_uint), ("speed", ctypes.c_uint)]
+
+
+class NvidiaFan(Fan):
+    """An NVIDIA card's own fans, through NVML, all at one speed. Setting them
+    needs root and a driver that allows it (GeForce cards do, from 520 on);
+    when it can't, the fans are left to the card. The card's own curve takes
+    them back when the controller stops (restore, or --restore)."""
+
+    mode_names = {MANUAL: "set by hand", AUTOMATIC: "card's curve"}
+    estimates = False
+
+    def __init__(self, name, spec, nvidia):
+        super().__init__(name, spec, "", {})
+        self.nvidia = nvidia
+        self.index = spec["nvidia"]
+        self.count = 0
+        self.broken = ""          # why it couldn't be set: then it stays the card's
+        self.seen_manual = False  # the driver has reported it as set by hand
+
+    def where(self):
+        return f"NVIDIA GPU {self.index}"
+
+    def problem(self):
+        if self.broken:
+            return self.broken
+        if self.nvidia.handle(self.index) is None:
+            return f"no {self.where()} (NVML, the NVIDIA driver's library, can't see it)"
+        if not self.locate():
+            return f"{self.where()} reports no fans"
+        return ""
+
+    def locate(self):
+        handle = self.nvidia.handle(self.index)
+        if handle is None or self.broken:
+            return None
+        if not self.count:
+            self.count = self.nvidia.fan_count(handle)
+            if not self.count:
+                return None
+            low, high = ctypes.c_uint(), ctypes.c_uint()
+            if self.nvidia.lib.nvmlDeviceGetMinMaxFanSpeed(handle, ctypes.byref(low), ctypes.byref(high)) == 0:
+                self.minimum = max(self.minimum, float(low.value))
+                self.maximum = min(self.maximum, float(high.value))
+        return handle
+
+    def rpm(self):
+        """The slowest of its fans, so one that stops shows."""
+        handle = self.locate()
+        if handle is None:
+            return None
+        speeds = []
+        for k in range(self.count):
+            info = FanSpeedInfo(ctypes.sizeof(FanSpeedInfo) | (1 << 24), k, 0)
+            try:
+                if self.nvidia.lib.nvmlDeviceGetFanSpeedRPM(handle, ctypes.byref(info)) == 0:
+                    speeds.append(info.speed)
+            except AttributeError:  # a driver before 555
+                return None
+        return min(speeds) if speeds else None
+
+    def mode(self):
+        handle = self.locate()
+        policy = ctypes.c_uint()
+        if handle is None or self.nvidia.lib.nvmlDeviceGetFanControlPolicy_v2(handle, 0, ctypes.byref(policy)) != 0:
+            return None
+        return MANUAL if policy.value == NVML_FAN_POLICY_MANUAL else AUTOMATIC
+
+    def current_percent(self):
+        handle = self.locate()
+        speed = ctypes.c_uint()
+        if handle is None or self.nvidia.lib.nvmlDeviceGetFanSpeed_v2(handle, 0, ctypes.byref(speed)) != 0:
+            return None
+        return float(speed.value)
+
+    def target(self, sensors, now, panic):
+        # Its sensor is the card's own: unreadable, even if "optional" for the
+        # case fans, means the card isn't answering, so run it flat out.
+        for sensor_name in self.curves:
+            if sensors[sensor_name].failed(now):
+                return float(FAILSAFE_PERCENT), f"{sensor_name} unreadable"
+        return super().target(sensors, now, panic)
+
+    def take(self):
+        pass  # nothing to remember: the card's own curve is where it goes back to
+
+    def set(self, percent, now):
+        handle = self.locate()
+        if handle is None:
+            return
+        value = int(round(min(self.maximum, max(self.minimum, percent))))
+        if self.seen_manual and self.mode() == AUTOMATIC:
+            say(f"{self.name}: back on the card's own curve; taking it again")
+            self.seen_manual, self.written_at = False, 0.0
+        if self.duty is None or round(self.duty) != value or now - self.written_at >= REFRESH_SECONDS:
+            for k in range(self.count):
+                code = self.nvidia.lib.nvmlDeviceSetFanSpeed_v2(handle, k, value)
+                if code != 0:
+                    why = self.nvidia.error(code)
+                    self.restore()
+                    self.broken, self.duty = f"the driver won't set its speed: {why}", None
+                    say(f"{self.name}: {self.broken}. Leaving it to the card's own curve")
+                    return
+            self.written_at = now
+            self.seen_manual = self.seen_manual or self.mode() == MANUAL
+        self.duty = percent
+
+    def restore(self):
+        if self.count and not self.broken:
+            problem = self.nvidia.default_fans(self.index)
+            if problem:
+                say(f"{self.name}: couldn't give it back to the card: {problem}")
 
 
 # ---------------------------------------------------------------------------
@@ -518,7 +698,8 @@ def build(sysfs):
     nvidia = Nvidia()
     sensors = {name: Sensor(name, spec, sysfs, nvidia) for name, spec in SENSORS.items()}
     calibration = load_calibration()
-    fans = [Fan(name, spec, sysfs, calibration) for name, spec in FANS.items()]
+    fans = [NvidiaFan(name, spec, nvidia) if "nvidia" in spec else Fan(name, spec, sysfs, calibration)
+            for name, spec in FANS.items()]
     return sensors, fans
 
 
@@ -605,7 +786,7 @@ def run(sysfs, dry_run):
         lock = take_lock()
         deadline = time.monotonic() + 30  # the sensor drivers may still be loading at boot
         while True:
-            missing = sorted({fan.spec["chip"] for fan in fans if not fan.locate()})
+            missing = sorted({fan.spec["chip"] for fan in fans if "chip" in fan.spec and not fan.locate()})
             if not missing:
                 break
             if time.monotonic() > deadline or stopping:
@@ -660,7 +841,8 @@ def run(sysfs, dry_run):
                     fan.restore()
                 except OSError as e:
                     say(f"{fan.name}: couldn't give it back to the BIOS: {e}")
-            say("fans back under the BIOS's control")
+            say("fans back under the BIOS's control" +
+                (", and the card's" if any(isinstance(fan, NvidiaFan) for fan in fans) else ""))
         if lock:
             lock.close()
 
@@ -673,7 +855,13 @@ def restore(sysfs):
             state = json.load(f)
     except (OSError, ValueError):
         state = {}
+    nvidia = Nvidia()
     for name, spec in FANS.items():
+        if "nvidia" in spec:
+            problem = nvidia.default_fans(spec["nvidia"])
+            if problem:
+                say(f"{name}: couldn't give it back to the card: {problem}")
+            continue
         saved = state.get(name, {})
         folder = find_chip(spec["chip"], sysfs)
         if not folder:
@@ -688,9 +876,6 @@ def restore(sysfs):
 
 # ---------------------------------------------------------------------------
 # Status, checks and calibration
-
-MODES = {0: "full speed", 1: "set by hand", 2: "BIOS curve"}
-
 
 def status(sysfs):
     sensors, fans = build(sysfs)
@@ -714,15 +899,16 @@ def status(sysfs):
     print()
     print(f"  {'Fan':<10} {'RPM':>6}  {'now':>4}  {'curves':>6}  {'min':>4}  mode")
     for fan in fans:
-        if not fan.locate():
-            print(f"  {fan.name:<10} (no {fan.spec['chip']})")
+        problem = fan.problem()
+        if problem:
+            print(f"  {fan.name:<10} ({problem})")
             continue
         target, why = fan.target(sensors, now, panic)
         rpm, current, mode = fan.rpm(), fan.current_percent(), fan.mode()
-        shown = "?" if current is None else f"{'~' if mode != MANUAL else ''}{current:.0f}%"
+        shown = "?" if current is None else f"{'~' if mode != MANUAL and fan.estimates else ''}{current:.0f}%"
         print(f"  {fan.name:<10} {rpm if rpm is not None else '?':>6}  "
               f"{shown:>4}  {target:>5.0f}%  "
-              f"{fan.minimum:>3.0f}%  {MODES.get(mode, mode)}   {why}")
+              f"{fan.minimum:>3.0f}%  {fan.mode_names.get(mode, mode)}   {why}")
     print()
     if live:
         print(f"The {SERVICE} service is controlling them.")
@@ -742,10 +928,9 @@ def check(sysfs, settings_path):
             note = " (optional)" if sensor.optional else ""
             problems.append(f"sensor {sensor.name}{note}: can't read {sensor.where()}")
     for fan in fans:
-        if not fan.locate():
-            problems.append(f"fan {fan.name}: no {fan.spec['chip']} sensor chip")
-        elif not os.path.exists(fan.pwm_path("_enable")):
-            problems.append(f"fan {fan.name}: {fan.spec['chip']} has no pwm{fan.spec['pwm']}")
+        problem = fan.problem()
+        if problem:
+            problems.append(f"fan {fan.name}: {problem}")
     hard = [p for p in problems if "(optional)" not in p]
     for problem in problems:
         print(f"  {problem}")
@@ -761,6 +946,10 @@ def calibrate(sysfs, names):
         if unknown:
             fail(f"no fan named {', '.join(sorted(unknown))} in FANS")
         fans = [fan for fan in fans if fan.name in names]
+    for fan in fans:
+        if isinstance(fan, NvidiaFan):
+            say(f"{fan.name}: skipped: the driver knows the card's fan range")
+    fans = [fan for fan in fans if not isinstance(fan, NvidiaFan)]
     lock = take_lock()
     stopping = []
     signal.signal(signal.SIGTERM, lambda *_: stopping.append(1))
@@ -770,7 +959,7 @@ def calibrate(sysfs, names):
     def hold(fan, percent, seconds):
         """Run fan at percent for seconds; its RPM at the end. Stops early,
         and raises, if something gets too hot or the user interrupts."""
-        write_number(fan.pwm_path(), round(percent * 255 / 100))
+        write_number(fan.pwm_path(), fan.register(percent))
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             time.sleep(0.5)

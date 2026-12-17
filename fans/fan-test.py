@@ -23,10 +23,14 @@ Ctrl+C. It runs as
 your user; the Desktop-Aura-fans service does the fan control, and this only
 watches it (/run/desktop-aura-fans/status.json) and the sensors.
 
+With --watch it is a fan monitor instead: the same view, no load, no phases
+and no log, for as long as it is open, whether the service runs or not.
+
 Usage
   fans/fan-test.py               run it (waits for the fan service if it isn't running)
   fans/fan-test.py --quick       a 3-minute version
   fans/fan-test.py --no-gpu      CPU only
+  fans/fan-test.py --watch       the fan monitor: no load
   --settings FILE                the fan settings (default: the service's)
 """
 
@@ -533,18 +537,25 @@ def wrap(text, width):
 
 class Show:
     def __init__(self, args):
+        self.watch = args.watch      # the fan monitor: no load, no phases, no log
         self.af, self.settings_path = load_aura_fans(args.settings)
         self.sensors, self.fans = self.af.build(self.af.HWMON)
         self.nvml = Nvml()
         self.cpu_use = CpuUse()
         scale = 0.25 if args.quick else 1.0
-        self.phases = [(t, max(10, round(s * scale)), c, g and not args.no_gpu, d) for t, s, c, g, d in PHASES]
+        self.phases = [] if self.watch else [(t, max(10, round(s * scale)), c, g and not args.no_gpu, d)
+                                             for t, s, c, g, d in PHASES]
         self.threads = os.cpu_count() or 4
-        os.makedirs(LOG_DIR, exist_ok=True)
-        stamp = time.strftime("%Y%m%d-%H%M%S")
-        self.csv_path = os.path.join(LOG_DIR, f"{stamp}.csv")
-        self.log_file = open(os.path.join(LOG_DIR, f"{stamp}.log"), "w")
-        self.load = Load(self.log_file, dry=args.dry)
+        if self.watch:
+            self.csv_path, self.log_file = None, open(os.devnull, "w")
+        else:
+            os.makedirs(LOG_DIR, exist_ok=True)
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            self.csv_path = os.path.join(LOG_DIR, f"{stamp}.csv")
+            self.log_file = open(os.path.join(LOG_DIR, f"{stamp}.log"), "w")
+        self.load = Load(self.log_file, dry=args.dry or self.watch)
+        self.fan_now = {}           # fan: (percent, rpm, reason), each second
+        self.card_fan = any(isinstance(f, self.af.NvidiaFan) for f in self.fans)
         self.history = {name: [] for name in list(self.sensors) + [f.name for f in self.fans]}
         self.duty_history = {f.name: [] for f in self.fans}
         self.events = []
@@ -565,11 +576,19 @@ class Show:
         self.status = None
 
     def event(self, text, color=ACCENT):
-        stamp = "--:--" if self.started is None else time.strftime("%M:%S", time.gmtime(time.monotonic() - self.started))
+        if self.watch:
+            stamp = time.strftime("%H:%M")
+        else:
+            stamp = "--:--" if self.started is None else time.strftime("%M:%S", time.gmtime(time.monotonic() - self.started))
         self.events.append((stamp, text, color))
         print(f"{stamp} {text}", file=self.log_file, flush=True)
 
     # -- the test --------------------------------------------------------
+
+    @property
+    def live(self):
+        """Past the wait for the service: peaks and events count."""
+        return self.watch or self.phase_index >= 0
 
     def sample(self, now, dt):
         for sensor in self.sensors.values():
@@ -581,16 +600,23 @@ class Show:
         raw = {name: s.raw for name, s in self.sensors.items()}
         fans = {}
         for fan in self.fans:
-            live = (self.status or {}).get("fans", {}).get(fan.name, {})
-            fans[fan.name] = (live.get("percent"), fan.rpm(), live.get("reason", ""))
+            live = (self.status or {}).get("fans", {}).get(fan.name)
+            if live is not None:
+                fans[fan.name] = (live.get("percent"), fan.rpm(), live.get("reason", ""))
+            else:  # the monitor, with the service stopped: what the BIOS or the card runs it at
+                mode = fan.mode()
+                fans[fan.name] = (fan.current_percent(), fan.rpm(),
+                                  "" if mode is None else f"the {fan.mode_names.get(mode, mode)}")
+        self.fan_now = fans
         for name, value in raw.items():
             self.history[name].append(value)
-            if value is not None and self.phase_index >= 0:
+            if value is not None and self.live:
                 self.peaks[name] = max(self.peaks.get(name, value), value)
         for name, (percent, rpm, reason) in fans.items():
             self.history[name].append(rpm)
             self.duty_history[name].append(percent)
-            self.watch_reason(name, reason)
+            if self.status is not None:
+                self.watch_reason(name, reason)
         if self.phase_index >= 0:
             self.samples.append((now - self.started, self.phases[self.phase_index][0], raw, fans))
             self.write_csv(now - self.started, raw, fans)
@@ -620,7 +646,7 @@ class Show:
             self.pending[name] = (driver, 1, shown[2])
         driver, held, announced = self.pending[name]
         if driver and held == 5 and driver != announced:
-            if announced and self.phase_index >= 0:
+            if announced and self.live:
                 self.event(f"{name} now follows the {driver.upper()} ({reason.split(' ', 1)[1]})", INFO)
             self.pending[name] = (driver, held, driver)
 
@@ -675,13 +701,21 @@ class Show:
         tick = now
         # Title
         elapsed = 0 if self.started is None else now - self.started
-        title = Line().add(" ⬡ ", ACCENT).add("DESKTOP-AURA", STRONG).add("  ·  ", DIM).add("FAN TEST", ACCENT)
-        right = f"{time.strftime('%H:%M:%S', time.gmtime(elapsed))} elapsed  ·  q quits "
+        title = Line().add(" ⬡ ", ACCENT).add("DESKTOP-AURA", STRONG).add("  ·  ", DIM)
+        title.add("FAN MONITOR" if self.watch else "FAN TEST", ACCENT)
+        right = f"{time.strftime('%H:%M:%S', time.gmtime(elapsed))} {'open' if self.watch else 'elapsed'}  ·  q quits "
         lines.append(title.pad(width - len(right)).add(right, MUTED))
-        # Timeline
+        # Timeline (the monitor: who sets the fans)
         total = sum(p[1] for p in self.phases)
         line = Line().add(" ")
         inner = width - 2
+        if self.watch:
+            if self.status is not None:
+                line.add("● ", OK).add(f"the Desktop-Aura-fans service sets {len(self.fans)} fans", STRONG)
+                line.add(f"  ·  {self.settings_path}", MUTED)
+            else:
+                line.add("○ ", WARN).add("the BIOS" + (" and the card set" if self.card_fan else " sets") + " the fans", STRONG)
+                line.add("  ·  the Desktop-Aura-fans service isn't running", MUTED)
         for k, (t, seconds, *_rest) in enumerate(self.phases):
             cells = max(len(t) + 2, round(seconds / total * inner))
             if k == len(self.phases) - 1:
@@ -706,7 +740,9 @@ class Show:
             limit = self.af.PANIC.get(name, 90)
             return heat(((sensor.raw or 30) - 30) / max(1, limit - 30)) if sensor else MUTED
         total_rpm = sum((f.rpm() or 0) for f in self.fans)
-        if self.phase_index < 0:
+        if self.watch:
+            countdown, phase_title = time.strftime("%H:%M"), "TIME"
+        elif self.phase_index < 0:
             countdown, phase_title = "--:--", "WAITING"
         elif self.phase_index >= len(self.phases):
             countdown, phase_title = "00:00", "DONE"
@@ -756,8 +792,7 @@ class Show:
         # Fans
         lines.append(Line().add(" FANS ", ACCENT).add("─" * (width - 7), LINE))
         for fan in self.fans:
-            live = (self.status or {}).get("fans", {}).get(fan.name, {})
-            percent, reason = live.get("percent"), live.get("reason", "")
+            percent, _, reason = self.fan_now.get(fan.name, (None, None, ""))
             rpm = fan.rpm() or 0
             # The rotor turns in proportion to the RPM
             turns = getattr(fan, "_angle", 0.0) + rpm / 260 / FPS
@@ -805,7 +840,7 @@ class Show:
                 line.add(f"  ·  {self.gpu['watts']:.0f} W", MUTED)
             if "mhz" in self.gpu:
                 line.add(f"  ·  {self.gpu['mhz']} MHz", MUTED)
-            if "fan" in self.gpu:
+            if "fan" in self.gpu and not self.card_fan:
                 line.add(f"  ·  its own fan {self.gpu['fan']}%", MUTED)
             if self.load.gpu is not None and self.load.gpu_duty < 1.0:
                 line.add(f"  ·  LOAD EASED to {self.load.gpu_duty:.0%} to hold {GPU_TARGET}°C", WARN)
@@ -818,6 +853,8 @@ class Show:
         if 0 <= self.phase_index < len(self.phases):
             for text in wrap(self.phases[self.phase_index][4], width - 4)[:2]:
                 lines.append(Line().add("  " + text, STRONG))
+        elif self.watch:
+            lines.append(Line().add("  Live, no load: `aura fans test` runs the stress test.", MUTED))
         elif self.phase_index < 0:
             lines.append(Line().add("  Waiting for the Desktop-Aura-fans service: sudo systemctl start Desktop-Aura-fans",
                                     WARN))
@@ -872,7 +909,7 @@ def run(args):
     quitting = []
     for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(sig, lambda *_: quitting.append(1))
-    out.write("\033]0;Desktop-Aura fan test\007\033[?1049h\033[?25l")
+    out.write(f"\033]0;Desktop-Aura fan {'monitor' if show.watch else 'test'}\007\033[?1049h\033[?25l")
     if saved:
         tty.setcbreak(fd)
     last_sample = 0.0
@@ -883,7 +920,17 @@ def run(args):
             if now - last_sample >= 1.0:
                 show.sample(now, now - last_sample if last_sample else 1.0)
                 last_sample = now
-                if show.phase_index < 0 and show.status is not None:
+                if show.watch:
+                    if show.started is None:
+                        show.started, show.served = now, show.status is not None
+                        show.event("watching: " + ("the fan service is running" if show.served
+                                                   else "the BIOS has the fans (the fan service isn't running)"),
+                                   OK if show.served else WARN)
+                    elif show.served != (show.status is not None):
+                        show.served = show.status is not None
+                        show.event("the fan service started" if show.served else
+                                   "the fan service stopped: the BIOS has the fans", OK if show.served else WARN)
+                elif show.phase_index < 0 and show.status is not None:
                     show.started = now
                     show.event(f"the fan service is running ({show.settings_path})", OK)
                     show.next_phase(now)
@@ -935,9 +982,10 @@ def run(args):
         out.flush()
         if saved:
             termios.tcsetattr(fd, termios.TCSADRAIN, saved)
-        for line in show.summary_lines(shutil.get_terminal_size((160, 50)).columns):
-            print(line)
-        print(RESET)
+        if not show.watch:
+            for line in show.summary_lines(shutil.get_terminal_size((160, 50)).columns):
+                print(line)
+        print(RESET, end="")
         show.log_file.close()
 
 
@@ -945,6 +993,7 @@ def main():
     parser = argparse.ArgumentParser(allow_abbrev=False, description="A stress test that shows the fan control at work.")
     parser.add_argument("--quick", action="store_true", help="a 3-minute version")
     parser.add_argument("--no-gpu", action="store_true", help="CPU load only")
+    parser.add_argument("--watch", action="store_true", help="the fan monitor: the same view, no load")
     parser.add_argument("--settings", metavar="FILE", help="the fan settings (default: the service's)")
     parser.add_argument("--gpu-burn", metavar="DUTY_FILE", help=argparse.SUPPRESS)
     parser.add_argument("--dry", action="store_true", help=argparse.SUPPRESS)  # no load: to test the display

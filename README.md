@@ -416,28 +416,41 @@ CPU core per monitor.
 ## Fan control
 
 `fans/aura-fans.py` sets the motherboard's fan speeds itself, so the case
-fans can speed up for a hot GPU, which the BIOS can't see. It runs at boot as
-the `Desktop-Aura-fans` system service, as root, on machines whose
-`machine.conf` has `FANS=yes`.
+fans can speed up for a hot GPU, which the BIOS can't see, and an NVIDIA
+card's own fan too. It runs at boot as the `Desktop-Aura-fans` system
+service, as root, on machines whose `machine.conf` has `FANS=yes`.
 
 Each fan in the machine's `fans.settings.py` follows one or more sensors, each
 through its own curve of (temperature, percent) points, and runs at the
 highest speed any of them asks for. On PuterVIIII the CPU fans follow the CPU;
 the two case fans follow the CPU, the GPU, the air in the case and the
-VRMs; and the chipset fan follows the chipset:
+VRMs; the chipset fan follows the chipset; and the GTX 1660 Ti's own fan
+follows the GPU:
 
 ```python
-"SYS_FAN1": {"pwm": "it8688/pwm2", "min": 25, "curves": {
+"SYS_FAN1": {"chip": "it8688_4008090b", "pwm": 2, "min": 25, "curves": {
     "cpu":  [(50, 25), (70, 50), (80, 80)],
     "gpu":  [(50, 25), (65, 45), (75, 70), (83, 100)],
     "case": [(38, 25), (44, 55), (50, 100)],
     "vrm":  [(75, 25), (95, 100)]}},
+"GPU_FAN":  {"nvidia": 0, "min": 30, "curves": {
+    "gpu":  [(50, 30), (60, 40), (70, 60), (76, 85), (80, 100)]}},
 ```
+
+A fan is a header on the board (`chip`, the sensor chip's hwmon name, and
+`pwm`, its number), or a card's fan that its driver shows the same way
+(nouveau and amdgpu do: `chip` is `nouveau` or `amdgpu`), or, with
+`"nvidia": N`, the fans of NVIDIA GPU N, set through the driver's NVML
+library. The card's own curve on PuterVIIII's GTX 1660 Ti ran its fan at
+only 66-70% at 84-88 °C, so a long load reached the 87 °C panic line; this
+curve has it flat out by 80 °C.
 
 It errs toward cooling:
 
-- **When it stops, for any reason, the fans go back to the BIOS.** The
-  service runs `--restore` after it, even after a crash or a `kill -9`.
+- **When it stops, for any reason, the fans go back to the BIOS**, and a
+  card's fans to the card. The service runs `--restore` after it, even
+  after a crash or a `kill -9`. If the NVIDIA driver won't let it set a
+  card's fan, that fan stays the card's, and the log says why.
 - A sensor it can't read for 10 seconds runs its fans at full speed (unless
   the sensor is marked optional, like the GPU's, whose driver can be
   reloaded).
@@ -467,7 +480,9 @@ verdict at the end and a CSV of every second in
 lines (it eases the GPU load to hold the GPU at 83 °C, `GPU_TARGET`, and
 pauses the CPU load at `HOLD`), stops it outright at `STOP_AT`, and stops it if the fan
 service does; q stops it at any time. `--quick` runs a 3-minute version,
-`--no-gpu` the CPU only.
+`--no-gpu` the CPU only. `--watch` is the same view as a fan monitor: no
+load, no log, live for as long as it is open, whether the service runs or
+not.
 
 `--calibrate` measures how slow each fan can turn: stop the service, run
 `sudo fans/aura-fans.py --calibrate`, and start it again. It takes about 90
