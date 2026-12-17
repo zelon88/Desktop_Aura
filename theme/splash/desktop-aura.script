@@ -1,0 +1,115 @@
+# Desktop-Aura's boot splash, a Plymouth script theme. theme/aura-theme.py
+# --splash makes it from the machine's logo (theme/logo.py draws the frames)
+# and fills in the @...@ values; setup.sh installs it as
+# /usr/share/plymouth/themes/desktop-aura. Edit theme/splash/, not the copy.
+#
+# The logo still, then shaking as its gears break free and spin up, settling,
+# taking on the desktop's colors, and turning until the login screen.
+# frame-0.png .. frame-(frames - 1).png, 25 a second: Plymouth calls refresh()
+# 50 times a second.
+
+# How many frames there are; frames 0 .. intro - 1 play once and the rest
+# loop; frame 0 holds for `still` refreshes before anything moves; each frame
+# shows for `step` refreshes.
+frames = @frames@;
+intro = @intro@;
+still = @still@;
+step = 2;
+
+Window.SetBackgroundTopColor(@background@);
+Window.SetBackgroundBottomColor(@background@);
+
+images[0] = Image("frame-0.png");
+size = images[0].GetWidth();
+logo = Sprite(images[0]);
+logo.SetZ(10);
+shown = 0;
+
+# In the middle of every monitor: Plymouth centers its monitors on each other.
+# Again on every refresh, as monitors come and go while the drivers load.
+fun place() {
+    logo.SetX(Window.GetX() + Window.GetWidth() / 2 - size / 2);
+    logo.SetY(Window.GetY() + Window.GetHeight() / 2 - size / 2);
+}
+place();
+
+# Shutting down or restarting: straight to the turning gears, in the colors.
+tick = 0;
+if (Plymouth.GetMode() != "boot")
+    tick = still + (intro - 1) * step;
+
+fun frame_at(t) {
+    if (t < still)
+        return 0;
+    f = Math.Int((t - still) / step) + 1;
+    if (f < intro)
+        return f;
+    return intro + (f - intro) % (frames - intro);
+}
+
+fun load(n) {
+    if (!global.loaded[n]) {
+        global.images[n] = Image("frame-" + n + ".png");
+        global.loaded[n] = 1;
+    }
+}
+
+fun refresh() {
+    n = frame_at(global.tick);
+    load(n);
+    # One frame ahead of time on every refresh, so none is read just as it's due.
+    if (global.ahead < global.frames) {
+        load(global.ahead);
+        global.ahead++;
+    }
+    if (n != global.shown) {
+        logo.SetImage(global.images[n]);
+        global.shown = n;
+    }
+    place();
+    global.tick++;
+}
+loaded[0] = 1;
+ahead = 1;
+Plymouth.SetRefreshFunction(refresh);
+
+# Messages (a disk check, say), and a password or question if anything asks,
+# below the logo in the accent color.
+text_sprite = Sprite();
+text_sprite.SetZ(20);
+
+fun show_text(text) {
+    image = Image.Text(text, @accent@, 1, "Sans 13");
+    text_sprite.SetImage(image);
+    text_sprite.SetX(Window.GetX() + Window.GetWidth() / 2 - image.GetWidth() / 2);
+    text_sprite.SetY(Window.GetY() + Window.GetHeight() / 2 + size / 2 + 32);
+    text_sprite.SetOpacity(1);
+}
+
+fun message(text) {
+    show_text(text);
+}
+Plymouth.SetDisplayMessageFunction(message);
+
+fun hide_message(text) {
+    text_sprite.SetOpacity(0);
+}
+Plymouth.SetHideMessageFunction(hide_message);
+
+fun password(prompt, bullets) {
+    dots = "";
+    for (k = 0; k < bullets; k++)
+        dots += "•";
+    show_text(prompt + "   " + dots);
+}
+Plymouth.SetDisplayPasswordFunction(password);
+
+fun question(prompt, entry) {
+    show_text(prompt + "   " + entry);
+}
+Plymouth.SetDisplayQuestionFunction(question);
+
+fun normal() {
+    text_sprite.SetOpacity(0);
+}
+Plymouth.SetDisplayNormalFunction(normal);

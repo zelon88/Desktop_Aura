@@ -16,9 +16,9 @@
 Desktop-Aura turns a Corsair RGB keyboard into a live system monitor, colors
 the case lighting by temperature, sets the fan speeds from the CPU, GPU and
 case temperatures, opens the [elecdex](https://github.com/kurouna/elecdex)
-sci-fi terminal on every monitor, dresses the whole desktop (login screen,
-windows, panel, wallpapers, lock screen, terminal) in elecdex's colors and
-fonts, and, when you walk away, fills the screens with source code typed out
+sci-fi terminal on every monitor, dresses the whole desktop (boot splash,
+login screen, windows, panel, wallpapers, lock screen, terminal) in elecdex's
+colors and fonts, and, when you walk away, fills the screens with source code typed out
 like a machine under load. Everything starts at boot or login on Lubuntu /
 Ubuntu 24.04, one script, `setup.sh`, installs it all on a fresh machine, and
 one command, `aura` (also in the applications menu), switches each part on
@@ -63,7 +63,7 @@ flowchart LR
     sys --> fans(["aura-fans.py<br/>Desktop-Aura-fans.service"]) --> hdr["fan headers"]
     gpu --> fans
     settings[("machines/NAME<br/>settings and profiles")] -. "setup.sh" .-> mon & launch & cs & fans
-    settings -. "setup.sh runs aura-theme.py" .-> look["login screen, windows, panel,<br/>wallpapers, lock screen, terminal"]
+    settings -. "setup.sh runs aura-theme.py" .-> look["boot splash, login screen, windows,<br/>panel, wallpapers, lock screen, terminal"]
 ```
 
 ### Quick start
@@ -533,9 +533,10 @@ for code) and applies it across the desktop:
 
 | Part | What changes |
 |---|---|
-| login screen | an SDDM theme of its own, `desktop-aura`: the clock, the sign-in panel and the power buttons on the primary monitor, the wallpaper on the rest |
+| boot splash | a Plymouth theme of its own, `desktop-aura`: the machine's logo, animated (see [below](#the-logo-and-the-boot-splash)) |
+| login screen | an SDDM theme of its own, `desktop-aura`: the machine's logo by the host name, the clock, the sign-in panel and the power buttons on the primary monitor, the wallpaper on the rest |
 | window frames | an Openbox theme, `Desktop-Aura`: flat, dark, a thin accent line around the active window, titles in Chakra Petch |
-| panel, menus, notifications, the runner | an LXQt theme, `Desktop-Aura`: LXQt's dark theme recolored, plus the panel's graphs in the palette and a hexagon menu button |
+| panel, menus, notifications, the runner | an LXQt theme, `Desktop-Aura`: LXQt's dark theme recolored, plus the panel's graphs in the palette and the machine's logo as the menu button (a hexagon without one) |
 | Qt apps | the Fusion style in the palette, and Saira Condensed |
 | wallpapers | drawn in the palette, not downloaded: one pattern per monitor at its own resolution, laid out as one image across them all |
 | lock screen | xscreensaver's unlock dialog, in the palette and fonts |
@@ -545,10 +546,11 @@ for code) and applies it across the desktop:
 Firefox and the other GTK apps keep their own theme.
 
 The machine's `theme.settings.py` picks elecdex's theme (`THEME`: `tron`,
-`amber`, `phosphor` or `white`), the fonts, and each monitor's wallpaper. The
-patterns are `grid`, `contour`, `hex`, `circuit`, `halftone` and `flow`;
-PuterVIIII mirrors them around its primary monitor: contour, hex, circuit,
-hex, contour. `./setup.sh --user` applies it after a change, or:
+`amber`, `phosphor` or `white`), the fonts, each monitor's wallpaper, and the
+machine's logo. The patterns are `grid`, `contour`, `hex`, `circuit`,
+`halftone` and `flow`, one for every monitor (`WALLPAPER`) or one per monitor
+(`WALLPAPERS`); PuterVIIII has the login screen's circuit traces on all five,
+each drawn for its own size. `./setup.sh --user` applies it after a change, or:
 
 ```bash
 theme/aura-theme.py --apply --settings machines/NAME/theme.settings.py              # all of it
@@ -561,6 +563,47 @@ The panel and the desktop restart for a moment to take the change. The first
 `--apply` keeps the original of every settings file it changes, in
 `~/.local/state/desktop-aura/theme-backup/`, and `--restore` puts them back.
 `PARTS`, in the settings, leaves parts alone.
+
+### The logo and the boot splash
+
+<img src="docs/splash.webp" width="320" alt="The boot splash: the HonestRepair gears logo, green and blue on slate, holds still, shakes as its two gears break free and spin up, settles, turns pale cyan and teal on navy, and keeps turning">
+
+A machine's logo (`LOGO` in its `theme.settings.py`: a square PNG, kept in
+the machine's folder) is moved into the palette with its shading kept: each
+colored part, picked by its hues, takes a palette color (`LOGO_COLORS`) as
+light or dark as it was against that part's plain face, and the gray behind
+takes another (`LOGO_GROUND`). That logo is the mark by the host name on the
+login screen and the panel's menu button.
+
+The boot splash (`aura on splash`) animates it, from the moment Plymouth
+starts until the login screen takes over: the logo in its own colors, still
+for a moment; then shaking, as its gears shudder, break free and spin up; the
+shaking settling; the colors moving into the palette; and the gears turning
+on until the login screen. Shutting down or restarting shows the turning
+gears straight away. Messages (a disk check) and a password prompt, if
+anything asks, show below the logo.
+
+For that, `theme/logo.py` draws the gears' teeth again for every angle. A
+gear's rings and hole look the same however far it has turned, so the logo's
+own pixels stay there; the teeth are drawn as straight-sided teeth with their
+faces lit from the same side at every angle, their sides showing below them
+(`LOGO_DEPTH`), and the logo's bevel, outline and shadow. `LOGO_GEARS` gives
+each gear's center, radii, tooth count and tooth width, and the angle of one
+tooth, measured on the logo; gears with the same tooth count turn at the same
+speed, the second one the other way, and the splash warns if their teeth
+would run into each other. The splash's frames are drawn once (about 40
+seconds) into `~/.cache/desktop-aura/splash/` and only again when the logo or
+its settings change: 86 frames at 25 a second, the last 20 a seamless loop of
+one tooth's turn. `SPLASH_SIZE`, `SPLASH_SECONDS` and `SPLASH_SPEED` set its
+size, its timing and the gears' speed.
+
+Plymouth waits for the graphics drivers before it shows anything. On
+PuterVIIII they load 5.4 seconds into the boot and the login screen takes
+over at 7.0, too soon for the whole animation, so its `machine.conf` has
+`SPLASH_EARLY=yes`: the kernel option `plymouth.use-simpledrm` (in
+`/etc/default/grub.d/desktop-aura-splash.cfg`) has Plymouth start at once on
+the screen the BIOS uses, and spread to every monitor when the drivers load.
+The BIOS's own logo, before that, is the board's and can't be animated.
 
 ## The switchboard: aura
 
@@ -577,9 +620,10 @@ Tools), which opens its menu in a terminal. Run alone, it shows the same menu:
   ●  Fans          on   7 fans · cpu 56°  gpu 57°
   ●  Look          on   applied
   ●  Login screen  on   SDDM theme desktop-aura
+  ●  Boot splash   on   desktop-aura · from the BIOS's screen
   ●  it87 driver   on   loaded
 
-  1-7 a part   w fan monitor   t fan stress test
+  1-8 a part   w fan monitor   t fan stress test
   m the switches (machine.conf)   s run setup   q quit
 ```
 
@@ -606,12 +650,14 @@ aura setup                # run setup.sh (aura setup --help)
 | `fans` | `FANS` | the `Desktop-Aura-fans` service | the service stopped and disabled: the BIOS has the fans again (sudo) |
 | `look` | `LOOK` | the TRON look on the desktop | `aura-theme.py --restore`: every file it changed, as it was |
 | `login` | `LOGIN` | the login screen theme | SDDM's own theme (sudo) |
+| `splash` | `SPLASH` | the [boot splash](#the-logo-and-the-boot-splash), in the initramfs; with `SPLASH_EARLY=yes`, from the BIOS's screen on | the splash from before, and the kernel option gone (sudo) |
 | `it87` | `IT87` | the it87 driver, built by DKMS | `setup.sh` leaves it out; an installed driver stays (`it87/dkms-remove.sh`) |
 
 The switches are lines in the machine's `machine.conf` (`FANS=yes`), so
 they are committed with the rest of its folder, and `./setup.sh` installs
 the parts that are on and skips the rest. `aura on PART` runs `./setup.sh
---only PART`. The parts that need root (fans, the login screen, it87) ask
+--only PART`. The parts that need root (fans, the login screen, the boot
+splash, it87) ask
 for your password in the terminal. `aura config` opens the machine's
 settings file for the part in `$EDITOR` (nano if unset), copying it from
 `machines/template` first if the machine has none, checks fan settings
@@ -625,12 +671,12 @@ Each machine's folder, `machines/<name>`, holds what belongs to it alone
 
 | File | What it is |
 |---|---|
-| `machine.conf` | its switchboard: each part on or off (`LIGHTS`, `ELECDEX`, `SCREENSAVER`, `FANS`, `LOOK`, `LOGIN`, `IT87`), more apt packages (`EXTRA_PACKAGES`), and a command the fan test's GPU load runs under (`GPU_WRAPPER`) |
+| `machine.conf` | its switchboard: each part on or off (`LIGHTS`, `ELECDEX`, `SCREENSAVER`, `FANS`, `LOOK`, `LOGIN`, `SPLASH`, `IT87`), whether the boot splash starts on the BIOS's screen (`SPLASH_EARLY`), more apt packages (`EXTRA_PACKAGES`), and a command the fan test's GPU load runs under (`GPU_WRAPPER`) |
 | `ckb-monitor.settings.py` | its case lights (`RGB_LAYOUT`), temperature scales and sensors: any `ckb-monitor.py` constant |
 | `elecdex-monitors.settings.py` | which monitor opens which elecdex profile (`SCREENS`) |
 | `codestream.settings.py` | what the screensaver shows (`SOURCES`), its preset, colors and pace, and each monitor's own (`SCREENS`) |
 | `fans.settings.py` | its fans and their temperature curves (`FANS`), sensors and panic temperatures, if `machine.conf` has `FANS=yes` |
-| `theme.settings.py` | its look: elecdex's theme (`THEME`), fonts, and each monitor's wallpaper pattern (`WALLPAPERS`) |
+| `theme.settings.py` | its look: elecdex's theme (`THEME`), fonts, each monitor's wallpaper pattern (`WALLPAPER`, `WALLPAPERS`), and its logo and the logo's gears (`LOGO`, `LOGO_GEARS`) |
 | `ckb-next/`, `openrgb/`, `elecdex/profiles/` | the profiles `./setup.sh --save-profile` saved from it |
 
 The settings files are Python: `NAME = value` lines that replace the constants
@@ -726,13 +772,18 @@ In order, it:
    and applies [the look](#the-look) from the machine's `theme.settings.py`
 9. **login** (`LOGIN=yes`): installs the matching login screen as the SDDM
    theme `desktop-aura` and makes it SDDM's theme
-10. links [`aura`](#the-switchboard-aura) into `~/.local/bin`, adds it to the
+10. **splash** (`SPLASH=yes`): draws the [boot splash](#the-logo-and-the-boot-splash)
+    from the machine's logo (if `theme.settings.py` has one), installs it as
+    the Plymouth theme `desktop-aura`, makes it the boot splash and rebuilds
+    the initramfs; with `SPLASH_EARLY=yes`, adds `plymouth.use-simpledrm` to
+    the kernel's options and runs `update-grub`
+11. links [`aura`](#the-switchboard-aura) into `~/.local/bin`, adds it to the
     applications menu, and shows `aura status`
 
 | Option | Does |
 |---|---|
 | `--user` | only the steps that need no sudo: the lights' profiles, autostart and `ckb-monitor`, elecdex's autostart, the screensaver, the look and `aura`. Use it after a `git pull`, or after editing a script or the machine's settings. |
-| `--only PART` | only one part (`it87`, `fans`, `lights`, `elecdex`, `screensaver`, `look`, `login`), if its switch is on, with sudo where it needs it. `aura on PART` and `aura config PART` run this. |
+| `--only PART` | only one part (`it87`, `fans`, `lights`, `elecdex`, `screensaver`, `look`, `login`, `splash`), if its switch is on, with sudo where it needs it. `aura on PART` and `aura config PART` run this. |
 | `--profile` | replaces your ckb-next profile and OpenRGB settings with the ones saved in the machine's folder (yours are backed up next to them). ckb-next is closed and restarted for it; quit OpenRGB first. |
 | `--save-profile` | copies your current ckb-next profile, OpenRGB settings and each monitor's elecdex settings and layouts into the machine's folder, so you can commit them |
 | `--machine NAME` | uses `machines/NAME` from now on, on this computer; combines with the others |
@@ -860,7 +911,9 @@ systemctl --user disable Desktop-Aura     # don't start at login
 | `fans/aura-fans.py` | `/usr/local/libexec/desktop-aura-fans` (`FANS=yes` only) |
 | `systemd/Desktop-Aura-fans.service` | `/etc/systemd/system/` (`FANS=yes` only) |
 | `theme/aura-theme.py`, `theme/patterns.py`, `theme/templates/` | not installed: `setup.sh` runs it, and it writes `~/.local/share/themes/Desktop-Aura/` (Openbox), `~/.local/share/lxqt/themes/Desktop-Aura/`, `~/.local/share/qterminal/color-schemes/`, `~/.local/share/desktop-aura/wallpapers/`, and settings in `~/.config/lxqt/`, `~/.config/openbox/`, `~/.config/pcmanfm-qt/`, `~/.config/qterminal.org/`, `~/.Xresources` and `~/.xscreensaver` |
-| `theme/login/` | `/usr/share/sddm/themes/desktop-aura/`, with the palette, a wallpaper and the fonts added; `/etc/sddm.conf.d/30-desktop-aura.conf` makes it SDDM's theme |
+| `theme/login/` | `/usr/share/sddm/themes/desktop-aura/`, with the palette, a wallpaper, the logo and the fonts added; `/etc/sddm.conf.d/30-desktop-aura.conf` makes it SDDM's theme |
+| `theme/logo.py`, `theme/splash/` | `/usr/share/plymouth/themes/desktop-aura/` (`SPLASH=yes` only): the script with its numbers filled in and the frames, drawn into `~/.cache/desktop-aura/splash/` first; the `default.plymouth` alternative points at it, and the initramfs holds a copy |
+| (`SPLASH_EARLY=yes`) | `/etc/default/grub.d/desktop-aura-splash.cfg`, then `update-grub` |
 | the fonts | `~/.local/share/fonts/desktop-aura/`, downloaded by `setup.sh` |
 | `machines/<name>/machine.conf` | not installed: `setup.sh` and `aura` read it |
 | `machines/<name>/ckb-monitor.settings.py` | `~/.config/ckb-monitor.settings.py` |

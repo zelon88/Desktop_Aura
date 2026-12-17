@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Desktop-Aura
+Description=The machine's logo: still, then shaking as its gears break free, taking on Desktop-Aura's colors, and turning until the login screen. Made by theme/aura-theme.py --splash.
+ModuleName=script
+
+[script]
+ImageDir=@folder@
+ScriptFile=@folder@/desktop-aura.script

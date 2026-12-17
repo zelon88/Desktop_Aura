@@ -9,6 +9,11 @@ LXQtPanel #BackgroundWidget {
     border-top: 1px solid @accent_rgba_30@;
 }
 
+/* The menu button: the machine's logo (LOGO), else elecdex's hexagon. */
+#MainMenu {
+    qproperty-icon: url(@mainmenu@);
+}
+
 QToolTip {
     background: @s2@;
     color: @accent@;

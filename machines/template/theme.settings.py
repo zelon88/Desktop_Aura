@@ -11,3 +11,12 @@ THEME = "tron"             # elecdex's theme to match: tron, amber, phosphor or 
 WALLPAPER = "contour"
 WALLPAPERS = {}
 LOGIN_WALLPAPER = "circuit"
+
+# The machine's logo, a square PNG in this folder: in the palette, the mark by
+# the host name on the login screen and the menu button; SPLASH=yes in
+# machine.conf animates it as the boot splash. Each colored part of it, by its
+# hues, takes a palette color (a name, "#rrggbb", or (name, saturation %,
+# lightness %)); its gray background takes LOGO_GROUND. A logo with gears can
+# turn them on the splash: see machines/PuterVIIII/theme.settings.py.
+# LOGO = "logo.png"
+# LOGO_COLORS = [((60, 110), "accent"), ((185, 230), ("accent", 36, 50))]

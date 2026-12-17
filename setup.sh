@@ -9,8 +9,9 @@
 # machines/<name>, named after the computer unless --machine says otherwise. A
 # new machine's folder starts as a copy of machines/template.
 # Each part (the keyboard and case lights, elecdex, the screensaver, fan
-# control, the look, the login screen, the it87 driver) is switched on or off
-# in the machine's machine.conf; the aura command switches them and runs this.
+# control, the look, the login screen, the boot splash, the it87 driver) is
+# switched on or off in the machine's machine.conf; the aura command switches
+# them and runs this.
 # Safe to rerun: finished steps are skipped, and sudo is only used when a
 # system-wide change is actually needed. See README.md.
 set -euo pipefail
@@ -83,6 +84,13 @@ FONTS=(
 )
 LOGIN_THEME="/usr/share/sddm/themes/desktop-aura"
 LOGIN_CONF="/etc/sddm.conf.d/30-desktop-aura.conf"
+# The boot splash (theme/aura-theme.py --splash): a Plymouth theme made from
+# the machine's logo, first into SPLASH_CACHE (its frames take a while to
+# draw), and the kernel option that starts it on the BIOS's screen at once.
+SPLASH_THEME="/usr/share/plymouth/themes/desktop-aura"
+SPLASH_FILE="$SPLASH_THEME/desktop-aura.plymouth"
+SPLASH_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/desktop-aura/splash"
+SPLASH_GRUB="/etc/default/grub.d/desktop-aura-splash.cfg"
 
 # Fan control (fans/aura-fans.py), a system service run as root, so its files
 # are root's: the script, the machine's curves, and the unit.
@@ -93,12 +101,15 @@ FANS_UNIT="/etc/systemd/system/$FANS_SERVICE"
 
 # ckb-next's build dependencies on Ubuntu 24.04, plus what this script uses;
 # pulseaudio-utils: elecdex runs its pactl and parec for sound; python3-tk,
-# python3-pygments and x11-utils (xwininfo): the codestream screensaver.
+# python3-pygments and x11-utils (xwininfo): the codestream screensaver;
+# python3-numpy, python3-pil and python3-scipy: the theme's wallpapers, logo
+# and boot splash.
 PACKAGES=(build-essential cmake git pkg-config curl python3 dkms lm-sensors
           libudev-dev qtbase5-dev zlib1g-dev libpulse-dev libquazip5-dev
           libqt5x11extras5-dev libxcb-screensaver0-dev libxcb-ewmh-dev libxcb1-dev
           qttools5-dev libdbusmenu-qt5-dev pulseaudio-utils
-          python3-tk python3-pygments x11-utils)
+          python3-tk python3-pygments x11-utils
+          python3-numpy python3-pil python3-scipy)
 # Desktop tools that come with it, though nothing here needs them: timeshift
 # (system snapshots: take one before a driver or kernel change), smartmontools
 # and nvme-cli (disk health), ddcutil (monitor controls over DDC/CI), wmctrl and
@@ -118,7 +129,7 @@ MACHINE_DIR=""
 ELECDEX_SAVED=""
 # The parts of Desktop-Aura, each switched on or off in the machine's
 # machine.conf (aura on/off PART changes the switch and the part with it).
-PARTS=(it87 fans lights elecdex screensaver look login)
+PARTS=(it87 fans lights elecdex screensaver look login splash)
 # Set by the machine's machine.conf; these apply without one. (The switches
 # are read as ${!switch}, which shellcheck can't follow.)
 # shellcheck disable=SC2034
@@ -130,6 +141,8 @@ PARTS=(it87 fans lights elecdex screensaver look login)
     SCREENSAVER=yes
     LOOK=yes
     LOGIN=yes
+    SPLASH=no
+    SPLASH_EARLY=no
 }
 EXTRA_PACKAGES=()
 
@@ -509,6 +522,79 @@ install_login_theme() {
     if ! grep -qs '^Current=desktop-aura$' "$LOGIN_CONF"; then
         printf '[Theme]\nCurrent=desktop-aura\n' | sudo tee "$LOGIN_CONF" >/dev/null
         note "SDDM uses it from the next login screen ($LOGIN_CONF; delete it for the old one)"
+    fi
+}
+
+# The boot splash: the machine's logo, animated (a Plymouth theme made from its
+# theme settings' LOGO), made the boot splash and put in the initramfs, where
+# Plymouth starts. With SPLASH_EARLY=yes, the kernel option that starts it on
+# the BIOS's screen at once, instead of once the graphics drivers load.
+install_splash() {
+    step "boot splash (Plymouth theme desktop-aura)"
+    local settings="$MACHINE_DIR/theme.settings.py" plugins code=0 rebuild=0
+    if [[ ! -f "$settings" ]]; then
+        note "skipped: machines/$MACHINE has no theme.settings.py"
+        return
+    fi
+    plugins="$(plymouth --get-splash-plugin-path 2>/dev/null || true)"
+    if [[ -z "$plugins" || ! -e "$plugins/script.so" ]]; then
+        note "skipped: Plymouth (with its script plugin) isn't installed"
+        return
+    fi
+    python3 -I "$REPO/theme/aura-theme.py" --splash "$SPLASH_CACHE" --settings "$settings" || code=$?
+    if ((code == 3)); then
+        note "skipped: machines/$MACHINE/theme.settings.py has no LOGO"
+        return
+    fi
+    ((code == 0)) || die "theme/aura-theme.py --splash failed (exit $code)"
+    if diff -rq "$SPLASH_CACHE" "$SPLASH_THEME" >/dev/null 2>&1; then
+        note "up to date"
+    else
+        sudo rm -rf "$SPLASH_THEME"
+        sudo cp -R "$SPLASH_CACHE" "$SPLASH_THEME"
+        sudo chown -R root:root "$SPLASH_THEME"
+        sudo chmod -R u=rwX,go=rX "$SPLASH_THEME"
+        note "installed $SPLASH_THEME"
+        rebuild=1
+    fi
+    if [[ "$(update-alternatives --query default.plymouth 2>/dev/null | sed -n 's/^Value: //p')" != "$SPLASH_FILE" ]]; then
+        sudo update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth \
+            "$SPLASH_FILE" 100 >/dev/null
+        sudo update-alternatives --set default.plymouth "$SPLASH_FILE" >/dev/null
+        note "the boot splash is desktop-aura now (aura off splash puts the old one back)"
+        rebuild=1
+    fi
+    if ((rebuild)); then
+        note "rebuilding the initramfs, where the splash starts (a minute or so)"
+        sudo update-initramfs -u
+    fi
+    splash_early
+}
+
+# SPLASH_EARLY: Plymouth starts drawing on the firmware's framebuffer (the
+# BIOS's screen, through simpledrm) right away, and moves to every monitor once
+# the graphics drivers load. Without it, it waits for the drivers.
+splash_early() {
+    # (grub-mkconfig expands $GRUB_CMDLINE_LINUX_DEFAULT when it reads the file.)
+    # shellcheck disable=SC2016
+    local want='GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT plymouth.use-simpledrm"'
+    if [[ "$SPLASH_EARLY" == yes ]]; then
+        if grep -qsxF "$want" "$SPLASH_GRUB"; then
+            return
+        fi
+        if ! command -v update-grub >/dev/null; then
+            note "SPLASH_EARLY: no update-grub here (not GRUB?): add plymouth.use-simpledrm to the kernel's options yourself"
+            return
+        fi
+        printf '%s\n' "# Desktop-Aura (setup.sh, SPLASH_EARLY=yes in machine.conf): start the boot" \
+            "# splash on the BIOS's screen at once, not when the graphics drivers load." "$want" |
+            sudo tee "$SPLASH_GRUB" >/dev/null
+        sudo update-grub
+        note "from the next boot, the splash starts on the BIOS's screen ($SPLASH_GRUB)"
+    elif [[ -f "$SPLASH_GRUB" ]]; then
+        sudo rm -f "$SPLASH_GRUB"
+        sudo update-grub
+        note "from the next boot, the splash waits for the graphics drivers again"
     fi
 }
 
@@ -942,6 +1028,15 @@ part_login() {
     else
         step "login screen (SDDM theme desktop-aura)"
         note "needs sudo: run ./setup.sh without --user (or aura on login)"
+    fi
+}
+
+part_splash() {
+    if [[ "$MODE" == all ]]; then
+        install_splash
+    else
+        step "boot splash (Plymouth theme desktop-aura)"
+        note "needs sudo: run ./setup.sh without --user (or aura on splash)"
     fi
 }
 

@@ -14,6 +14,10 @@ contour lines, hexagons, circuit traces, halftone dots, flowing lines; see
 patterns.py), at each monitor's own resolution, one per monitor, laid out as
 one image across the whole desktop.
 
+The machine's logo (LOGO), moved into the palette with its shading kept, is
+the login screen's mark by the host name and the menu button; the boot splash
+(a Plymouth theme) animates it, turning its gears (logo.py).
+
 Usage
   aura-theme.py --apply [PART ...]  draw the wallpapers, write the themes and
                                     settings, and reload the desktop to show them;
@@ -22,6 +26,9 @@ Usage
                                     as it was before the first --apply
   aura-theme.py --login DIR         make the login screen theme in DIR (setup.sh
                                     installs it, with sudo)
+  aura-theme.py --splash DIR        make the boot splash, a Plymouth theme, in DIR
+                                    from LOGO (setup.sh installs it, with sudo);
+                                    exits 3 if there's no LOGO
   aura-theme.py --wallpapers DIR    only draw the wallpapers, into DIR
   aura-theme.py --palette           print the palette
   aura-theme.py --patterns          list the wallpaper patterns
@@ -64,6 +71,27 @@ LOGIN_WALLPAPER = "contour"  # the login screen's
 WALLPAPER_SEED = 7         # another number draws every pattern differently
 PANEL_OPACITY = 0.94       # the panel's background
 ANSI_PULL = 0.3            # how far the terminal's colors lean toward the accent, 0 to 1
+# The machine's logo, a square PNG (a path relative to the settings file). In
+# the palette it is the mark by the host name on the login screen and the menu
+# button's icon, and the boot splash animates it. None: elecdex's hexagon, and
+# no boot splash.
+LOGO = None
+# How the logo's colors move into the palette, shading kept: [((hue from, hue
+# to), color)], each colored part of the logo by its hues (0-360) and the color
+# its plain face becomes: a palette name ("accent"), "#rrggbb", or (name,
+# saturation %, lightness %), that color's hue at this saturation and lightness.
+LOGO_COLORS = []
+LOGO_GROUND = ("s2", 35, 8)    # what the logo's gray background becomes, the same way
+# The logo's gears, to turn on the boot splash: one dict each, in the logo's
+# pixels (theme/logo.py, Gears, says what goes in one), and how far below
+# their faces their sides show (x, y).
+LOGO_GEARS = []
+LOGO_DEPTH = (0, 24)
+SPLASH_SIZE = 288          # the logo on the boot splash, in pixels
+# The boot splash's seconds: the logo still, shaking as its gears break free,
+# the shaking settling, the colors moving into the palette. Then it turns on.
+SPLASH_SECONDS = (0.6, 1.2, 0.6, 0.8)
+SPLASH_SPEED = 30          # how fast the gears turn then, in degrees a second
 # What --apply changes: openbox (window frames), lxqt (the LXQt theme, Qt
 # widgets' palette and font), panel, desktop (wallpaper, icon text), lock
 # (xscreensaver's unlock dialog) and terminal (qterminal). Leave a name out to
@@ -93,6 +121,10 @@ WALLPAPER_DIR = os.path.join(DATA, "desktop-aura", "wallpapers")
 FONT_DIR = os.path.join(DATA, "fonts", "desktop-aura")
 BACKUP_DIR = os.path.join(HOME, ".local", "state", "desktop-aura", "theme-backup")
 NAME = "Desktop-Aura"
+# Where the boot splash lives: Plymouth and its initramfs hook expect
+# themes/<name>/<name>.plymouth.
+SPLASH_FOLDER = "/usr/share/plymouth/themes/desktop-aura"
+SETTINGS_DIR = HERE        # the settings file's folder: LOGO is relative to it
 
 
 def say(message):
@@ -123,6 +155,8 @@ def load_settings(path, given):
     if values["THEME"] not in ELECDEX_THEMES:
         fail(f"THEME is {values['THEME']!r}; elecdex's are {', '.join(ELECDEX_THEMES)}")
     globals().update(values)
+    if path and os.path.exists(path):
+        globals()["SETTINGS_DIR"] = os.path.dirname(os.path.abspath(path))
     return values
 
 
@@ -186,6 +220,58 @@ def fill(template, tokens):
 def template(name):
     with open(os.path.join(HERE, "templates", name), encoding="utf-8") as f:
         return f.read()
+
+
+# ---------------------------------------------------------------------------
+# The logo (theme/logo.py does the drawing)
+
+def logo_path():
+    """LOGO as an absolute path, or None if there's none."""
+    if not LOGO:
+        return None
+    path = os.path.join(SETTINGS_DIR, os.path.expanduser(LOGO))
+    if not os.path.isfile(path):
+        fail(f"LOGO is {LOGO!r}, but there's no {path}")
+    return path
+
+
+def logo_color(spec, colors):
+    """A LOGO_COLORS color as (hue 0-360, saturation 0-1, lightness 0-1)."""
+    def hls_of(name):
+        if isinstance(name, str) and name.startswith("#"):
+            return colorsys.rgb_to_hls(*(v / 255 for v in rgb(name)))
+        if name not in colors:
+            fail(f"LOGO_COLORS: no palette color {name!r} (--palette lists them)")
+        return colorsys.rgb_to_hls(*(v / 255 for v in colors[name]))
+    if isinstance(spec, (tuple, list)):
+        name, saturation, lightness = spec
+        return hls_of(name)[0] * 360, saturation / 100, lightness / 100
+    h, l, s = hls_of(spec)
+    return h * 360, s, l
+
+
+def themed_logo(colors):
+    """(the logo as an RGBA array, its Recolor), or (None, None) without LOGO."""
+    path = logo_path()
+    if not path:
+        return None, None
+    import logo
+    image = logo.load(path)
+    if image.shape[0] != image.shape[1]:
+        fail(f"the logo {path} isn't square ({image.shape[1]}x{image.shape[0]})")
+    parts = [((low, high), logo_color(color, colors)) for (low, high), color in LOGO_COLORS]
+    return image, logo.Recolor(image, parts, logo_color(LOGO_GROUND, colors))
+
+
+def save_logo(path, colors, size):
+    """The logo in the palette, size x size, as a PNG at path. False without LOGO."""
+    image, recolor = themed_logo(colors)
+    if image is None:
+        return False
+    import logo
+    from PIL import Image
+    logo.to_image(recolor.logo(image)).resize((size, size), Image.LANCZOS).save(path)
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -549,10 +635,17 @@ def apply_lxqt(tokens, colors, wallpaper):
     if not os.path.isdir(source):
         say(f"no {source} to build the LXQt theme from: skipped")
         return
+    before = folder_hash(target)
     if os.path.isdir(target):
         shutil.rmtree(target)
     shutil.copytree(source, target)
-    overrides = fill(template("lxqt-overrides.qss"), tokens)
+    # The menu button: the machine's logo in the palette, else elecdex's hexagon.
+    if save_logo(os.path.join(target, "mainmenu.png"), colors, 128):
+        button = "mainmenu.png"
+    else:
+        button = "mainmenu.svg"
+        write(os.path.join(target, button), fill(template("mainmenu.svg"), tokens), keep=False)
+    overrides = fill(template("lxqt-overrides.qss"), dict(tokens, mainmenu=button))
     for name in os.listdir(target):
         if name.endswith(".qss"):
             path = os.path.join(target, name)
@@ -560,7 +653,6 @@ def apply_lxqt(tokens, colors, wallpaper):
             if name == "lxqt-panel.qss":
                 text += "\n" + overrides
             write(path, text, keep=False)
-    write(os.path.join(target, "mainmenu.svg"), fill(template("mainmenu.svg"), tokens), keep=False)
     write(os.path.join(target, "wallpaper.cfg"), f"wallpapers/size=1\nwallpapers/1/file={wallpaper}\n",
           keep=False)
     preview = os.path.join(target, "preview.png")
@@ -570,6 +662,9 @@ def apply_lxqt(tokens, colors, wallpaper):
     conf = os.path.join(CONFIG, "lxqt", "lxqt.conf")
     text = read(conf) or "[General]\n__userfile__=true\n"
     text = ini_set(text, "General", {"theme": NAME})
+    if before and folder_hash(target) != before:
+        # The same theme with new files: LXQt's programs reload it when this changes.
+        text = ini_set(text, "General", {"__theme_updated__": str(int(time.time() * 1000))})
     text = ini_set(text, "Palette", {
         "window_color": tokens["s2"], "window_text_color": tokens["accent"],
         "base_color": tokens["s1"], "text_color": tokens["accent"],
@@ -767,10 +862,13 @@ def make_login(folder, tokens, colors):
         say(f"no {', '.join(missing)} in {FONT_DIR}: the login screen uses other fonts "
             f"(./setup.sh --user downloads them)")
 
+    # The mark by the host name: the machine's logo in the palette (else the hexagon).
+    mark = "logo.png" if save_logo(os.path.join(folder, "logo.png"), colors, 128) else ""
+
     def argb(name, alpha):
         return "#%02x%s" % (round(alpha * 255), tokens[name][1:])
 
-    conf = {"background": "background.png", "s0": tokens["s0"], "s1": tokens["s1"],
+    conf = {"background": "background.png", "logo": mark, "s0": tokens["s0"], "s1": tokens["s1"],
             "s2": tokens["s2"], "line": tokens["line"], "accent": tokens["accent"],
             "strong": tokens["strong"], "muted": tokens["muted"], "accentDim": argb("accent", 0.5),
             "accentSoft": tokens["accent_soft"], "panel": argb("s1", 0.86), "danger": tokens["danger"],
@@ -778,6 +876,67 @@ def make_login(folder, tokens, colors):
     with open(os.path.join(folder, "theme.conf"), "w") as f:
         f.write(f"# Desktop-Aura login screen, {THEME.upper()} palette. Made by theme/aura-theme.py.\n")
         f.write("[General]\n" + "".join(f"{k}={v}\n" for k, v in conf.items()))
+
+
+def make_splash(folder, tokens, colors):
+    """The boot splash, a Plymouth theme, in folder (setup.sh installs it as
+    SPLASH_FOLDER). Drawing the frames takes a while, so folder keeps a hash of
+    what went into them (.made: the frame count, the frames played once, the
+    hash) and they're only drawn again when that changes. False without LOGO."""
+    import hashlib
+    path = logo_path()
+    if not path:
+        return False
+    still, shake, settle, fade = SPLASH_SECONDS
+    made = hashlib.sha256(repr((
+        file_hash(path), file_hash(os.path.join(HERE, "logo.py")), LOGO_COLORS, LOGO_GROUND,
+        LOGO_GEARS, LOGO_DEPTH, SPLASH_SIZE, SPLASH_SECONDS, SPLASH_SPEED,
+        logo_color(LOGO_GROUND, colors), [logo_color(c, colors) for _, c in LOGO_COLORS])).encode()).hexdigest()
+    stamp = os.path.join(folder, ".made")
+    try:
+        count, intro, before = read(stamp).split()
+        count, intro = int(count), int(intro)
+    except ValueError:
+        before = None
+    if before == made and all(os.path.exists(os.path.join(folder, f"frame-{k}.png")) for k in range(count)):
+        say(f"boot splash: the frames in {folder} are up to date")
+    else:
+        import logo
+        image, recolor = themed_logo(colors)
+        gears = None
+        if LOGO_GEARS:
+            try:
+                gears = logo.Gears(image, LOGO_GEARS, LOGO_DEPTH)
+            except (KeyError, ValueError) as e:
+                fail(f"LOGO_GEARS: {e}")
+            if gears.clashes():
+                say("LOGO_GEARS: the first two gears' teeth run into each other as they turn: "
+                    "check their tooth angles")
+        say(f"boot splash: drawing the frames ({SPLASH_SIZE} px)...")
+        frames, intro = logo.splash_frames(image, recolor, gears, size=SPLASH_SIZE, still=still, shake=shake,
+                                           settle=settle, fade=fade, speed=SPLASH_SPEED)
+        count = len(frames)
+        os.makedirs(folder, exist_ok=True)
+        for old in os.listdir(folder):
+            if old.startswith("frame-") or old == ".made":
+                os.remove(os.path.join(folder, old))
+        for k, frame in enumerate(frames):
+            frame.save(os.path.join(folder, f"frame-{k}.png"), optimize=True)
+        with open(stamp, "w") as f:
+            f.write(f"{count} {intro} {made}\n")
+        say(f"boot splash: {count} frames in {folder}, {intro} once and the rest looping")
+
+    def floats(name):
+        return ", ".join("%.3f" % (v / 255) for v in rgb(tokens[name]))
+
+    values = {"frames": str(count), "intro": str(intro), "still": str(round(still * 50)),
+              "background": floats("s0"), "accent": floats("accent"), "folder": SPLASH_FOLDER}
+    for name in ("desktop-aura.script", "desktop-aura.plymouth"):
+        with open(os.path.join(HERE, "splash", name), encoding="utf-8") as f:
+            text = fill(f.read(), values)
+        with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
+            f.write(text)
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -838,6 +997,20 @@ def file_hash(path):
         return None
 
 
+def folder_hash(folder):
+    """One hash of every file's name and contents in folder, or None if there's no folder."""
+    import hashlib
+    if not os.path.isdir(folder):
+        return None
+    digest = hashlib.sha256()
+    for root, dirs, files in os.walk(folder):
+        dirs.sort()
+        for name in sorted(files):
+            path = os.path.join(root, name)
+            digest.update(os.path.relpath(path, folder).encode() + b"\0" + (file_hash(path) or "").encode())
+    return digest.hexdigest()
+
+
 def check_fonts():
     try:
         families = subprocess.run(["fc-list", ":", "family"], capture_output=True, text=True).stdout
@@ -856,6 +1029,7 @@ def main():
                       help="draw, write and switch the desktop to it (only the PARTs named, if any)")
     what.add_argument("--restore", action="store_true", help="put back what --apply changed")
     what.add_argument("--login", metavar="DIR", help="make the login screen theme in DIR")
+    what.add_argument("--splash", metavar="DIR", help="make the boot splash (a Plymouth theme) in DIR")
     what.add_argument("--wallpapers", metavar="DIR", help="only draw the wallpapers")
     what.add_argument("--palette", action="store_true", help="print the palette")
     what.add_argument("--patterns", action="store_true", help="list the wallpaper patterns")
@@ -890,6 +1064,11 @@ def main():
     if args.login:
         make_login(args.login, tokens, colors)
         say(f"login screen theme made in {args.login}")
+        return
+    if args.splash:
+        if not make_splash(args.splash, tokens, colors):
+            say("no boot splash: the settings have no LOGO")
+            sys.exit(3)
         return
     if args.wallpapers:
         draw_wallpapers(colors, args.wallpapers)

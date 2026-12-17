@@ -24,7 +24,7 @@ Usage
   aura setup [OPTION ...]    run setup.sh (aura setup --help)
   aura help                  this
 
-Parts: lights, elecdex, screensaver, fans, look, login, it87.
+Parts: lights, elecdex, screensaver, fans, look, login, splash, it87.
 """
 
 import hashlib
@@ -57,12 +57,14 @@ PARTS = [
      ["theme.settings.py"]),
     ("login", "LOGIN", "Login screen", "the login screen in the same look",
      ["theme.settings.py"]),
+    ("splash", "SPLASH", "Boot splash", "the machine's logo, animated, while the computer starts",
+     ["theme.settings.py"]),
     ("it87", "IT87", "it87 driver", "the sensor driver for ITE chips (Gigabyte boards)",
      []),
 ]
 PART = {p[0]: p for p in PARTS}
 DEFAULTS = {"IT87": "no", "FANS": "no", "LIGHTS": "yes", "ELECDEX": "yes",
-            "SCREENSAVER": "yes", "LOOK": "yes", "LOGIN": "yes"}
+            "SCREENSAVER": "yes", "LOOK": "yes", "LOGIN": "yes", "SPLASH": "no"}
 
 LIGHTS_SERVICE = "Desktop-Aura.service"
 FANS_SERVICE = "Desktop-Aura-fans.service"
@@ -74,6 +76,9 @@ XSCREENSAVER = os.path.join(HOME, ".xscreensaver")
 SAVED_MODE = os.path.join(STATE, "xscreensaver-mode")
 THEME_BACKUP = os.path.join(STATE, "theme-backup")
 LOGIN_CONF = "/etc/sddm.conf.d/30-desktop-aura.conf"
+SPLASH_THEME = "/usr/share/plymouth/themes/desktop-aura"
+SPLASH_FILE = SPLASH_THEME + "/desktop-aura.plymouth"
+SPLASH_GRUB = "/etc/default/grub.d/desktop-aura-splash.cfg"
 
 # elecdex's TRON palette, as in the fan test
 ACCENT, STRONG, MUTED, DIM, LINE = (174, 202, 203), (211, 226, 227), (90, 105, 108), (64, 76, 80), (38, 44, 46)
@@ -148,10 +153,11 @@ def conf_path():
 
 
 READER = r'''
-IT87=no; FANS=no; LIGHTS=yes; ELECDEX=yes; SCREENSAVER=yes; LOOK=yes; LOGIN=yes
+IT87=no; FANS=no; LIGHTS=yes; ELECDEX=yes; SCREENSAVER=yes; LOOK=yes; LOGIN=yes; SPLASH=no
+SPLASH_EARLY=no
 GPU_WRAPPER=()
 if [[ -f "$1" ]]; then source "$1" >/dev/null; fi
-for v in IT87 FANS LIGHTS ELECDEX SCREENSAVER LOOK LOGIN; do printf '%s=%s\0' "$v" "${!v}"; done
+for v in IT87 FANS LIGHTS ELECDEX SCREENSAVER LOOK LOGIN SPLASH SPLASH_EARLY; do printf '%s=%s\0' "$v" "${!v}"; done
 printf 'GPU_WRAPPER\0'
 printf '%s\0' "${GPU_WRAPPER[@]}"
 '''
@@ -310,6 +316,12 @@ def part_state(part):
         except OSError:
             on = False
         return on, "SDDM theme desktop-aura" if on else "SDDM's own theme"
+    if part == "splash":
+        on = os.path.realpath("/usr/share/plymouth/themes/default.plymouth") == SPLASH_FILE
+        early = os.path.exists(SPLASH_GRUB)
+        if not on:
+            return False, "the system's own boot splash"
+        return True, "desktop-aura" + (" · from the BIOS's screen" if early else " · once the graphics drivers load")
     if part == "it87":
         on = os.path.isdir("/sys/module/it87")
         return on, "loaded" if on else "not loaded"
@@ -379,11 +391,33 @@ def turn_off(part):
             say("  putting back SDDM's own login screen (sudo)", ACCENT)
             run(["sudo", "rm", "-f", LOGIN_CONF])
         say("  the next login screen is SDDM's own")
+    elif part == "splash":
+        splash_off()
     elif part == "it87":
         say("  setup.sh won't install the it87 driver; the installed one stays (it87/dkms-remove.sh removes it)")
         if switches.get("FANS") == "yes":
             say("  fan control needs it: leave it installed while FANS=yes", WARN)
     return 0
+
+
+def splash_off():
+    """The boot splash from before, and the kernel option off (sudo)."""
+    on = os.path.realpath("/usr/share/plymouth/themes/default.plymouth") == SPLASH_FILE
+    if not on and not os.path.exists(SPLASH_GRUB) and not os.path.exists(SPLASH_THEME):
+        say("  the boot splash is the system's own already")
+        return
+    say("  putting the boot splash from before back (sudo)", ACCENT)
+    if os.path.exists(SPLASH_FILE):
+        run(["sudo", "update-alternatives", "--remove", "default.plymouth", SPLASH_FILE])
+    run(["sudo", "rm", "-rf", SPLASH_THEME])
+    if os.path.exists(SPLASH_GRUB):
+        run(["sudo", "rm", "-f", SPLASH_GRUB])
+        run(["sudo", "update-grub"])
+    if on:
+        say("  rebuilding the initramfs, where the splash starts (a minute or so)", ACCENT)
+        run(["sudo", "update-initramfs", "-u"])
+    say("  the next boot shows " + os.path.basename(os.path.realpath("/usr/share/plymouth/themes/default.plymouth"))
+        .removesuffix(".plymouth"))
 
 
 def card_fan():
@@ -478,6 +512,10 @@ def config(part):
     if part == "machine":
         changed = [p for p, switch in ((p[0], p[1]) for p in PARTS)
                    if switches.get(switch) != before_switches.get(switch)]
+        # SPLASH_EARLY is the boot splash's: a change to it reinstalls the splash.
+        if (switches.get("SPLASH_EARLY") != before_switches.get("SPLASH_EARLY")
+                and switches.get("SPLASH") == "yes" and "splash" not in changed):
+            changed.append("splash")
         if not changed:
             say("  no switch changed (aura setup applies the rest)")
             return 0
@@ -486,7 +524,8 @@ def config(part):
             if ask(f"{PART[p][2]} is switched {'on' if on else 'off'}: do that now?"):
                 turn_on(p) if on else turn_off(p)
         return 0
-    targets = [part] + (["login"] if part == "look" and switches.get("LOGIN") == "yes" else [])
+    targets = [part] + ([p for p in ("login", "splash") if switches.get(PART[p][1]) == "yes"]
+                        if part == "look" else [])
     for target in targets:
         if switches.get(PART[target][1]) != "yes":
             say(f"  saved; {PART[target][2]} is switched off (aura on {target} applies it)")
@@ -568,7 +607,7 @@ def menu():
     while True:
         clear()
         rows = status()
-        say("  " + keys(("1-7", "a part"), ("w", "fan monitor"), ("t", "fan stress test")))
+        say("  " + keys((f"1-{len(rows)}", "a part"), ("w", "fan monitor"), ("t", "fan stress test")))
         say("  " + keys(("m", "the switches (machine.conf)"), ("s", "run setup"), ("q", "quit")))
         try:
             choice = input(paint("\n  › ", ACCENT)).strip().lower()

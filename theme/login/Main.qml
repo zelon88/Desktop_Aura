@@ -225,7 +225,21 @@ Rectangle {
 
         Row {
             spacing: 12 * unit
+            // The machine's logo in the palette (LOGO in its theme settings) ...
+            Image {
+                visible: !!config.logo
+                source: config.logo ? config.logo : ""
+                width: 30 * unit
+                height: 30 * unit
+                sourceSize.width: 128
+                sourceSize.height: 128
+                smooth: true
+                mipmap: true
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            // ... else elecdex's hexagon.
             Canvas {
+                visible: !config.logo
                 width: 22 * unit
                 height: 22 * unit
                 anchors.verticalCenter: parent.verticalCenter

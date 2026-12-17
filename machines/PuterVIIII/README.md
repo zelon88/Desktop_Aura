@@ -96,3 +96,24 @@ working late (`codestream.settings.py`):
 | 3, P2412H | the senior developer, on HRCloud3 | human coding: quick, hardly a typo, bigger type |
 | 4, P2213 | the test runner | machine coding, swamped: stalls and bursts of whole lines |
 | 5, 1908FP | the wildcard | `random`: a different preset, pace and colors each time |
+
+## The look
+
+The login screen's circuit traces are the wallpaper on all five monitors
+(`theme.settings.py`), each drawn for its own size.
+
+The logo is the HonestRepair software logo, `HonestRepair_Software_Logo.png`
+here: two gears, green and blue, on slate. In the TRON palette the green gear
+is the accent, the blue one a deeper shade of it and the slate s2's navy; that
+is the mark by the host name on the login screen and the menu button. The
+logo is HonestRepair's mark, here for this machine's look.
+
+The boot splash turns its two gears (`LOGO_GEARS`, measured on the 512 px
+logo: 15 teeth each, meshing, so the blue one turns the other way at the same
+speed). The graphics drivers load 5.4 s into the boot here and the login
+screen takes over at 7.0 s, so `SPLASH_EARLY=yes` starts the splash on the
+BIOS's monitor at once; it spreads to all five when nouveau and the NVIDIA
+driver load. It draws the way Lubuntu's splash did, through kernel
+modesetting with no 3D and before X starts, so the GTX 670's trouble with a
+second 3D program ([670_Setup](https://github.com/zelon88/670_Setup)) doesn't
+come into it.
