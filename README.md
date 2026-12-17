@@ -435,9 +435,10 @@ Each fan in the machine's `fans.settings.py` follows one or more sensors, each
 through its own curve of (temperature, percent) points, and runs at the
 highest speed any of them asks for. On PuterVIIII the CPU fans follow the CPU;
 the two case fans follow the CPU, both GPUs, the air in the case and the
-VRMs; the chipset fan follows the chipset; and each graphics card's own fan
-follows its card, the GTX 1660 Ti's through the NVIDIA driver and the GTX
-670's through nouveau:
+VRMs; the chipset fan follows the chipset; the GTX 1660 Ti's own fan follows
+the GTX 1660 Ti, through the NVIDIA driver; and the GTX 670's, through
+nouveau, follows both cards: the 670 only drives monitors, so its fans help
+move the 1660 Ti's heat while it works:
 
 ```python
 "SYS_FAN1": {"chip": "it8688_4008090b", "pwm": 2, "min": 25, "curves": {
@@ -448,7 +449,8 @@ follows its card, the GTX 1660 Ti's through the NVIDIA driver and the GTX
 "GPU_FAN":  {"nvidia": 0, "min": 30, "curves": {
     "gpu":  [(50, 30), (60, 40), (70, 60), (76, 85), (80, 100)]}},
 "GTX670_FAN": {"chip": "nouveau", "pwm": 1, "min": 25, "optional": True, "curves": {
-    "gtx670": [(50, 27), (65, 40), (75, 60), (82, 85), (87, 100)]}},
+    "gtx670": [(50, 27), (65, 40), (75, 60), (82, 85), (87, 100)],
+    "gpu":    [(60, 27), (68, 45), (75, 70), (80, 100)]}},
 ```
 
 A fan is a header on the board (`chip`, the sensor chip's hwmon name, and
@@ -494,8 +496,8 @@ threads on matrix math, then the NVIDIA GPU on a CUDA kernel, then both,
 then the GPU alone, then a cool-down) on a full-screen view of every
 temperature, each fan's speed, RPM and the sensor driving it, with a
 verdict at the end (a fan passes if it sped up when its curves asked it to;
-one whose sensors the load never warmed, like the chipset's or the GTX
-670's, is marked – with nothing to follow) and a CSV of every second in
+one whose sensors the load never warmed, like the chipset's, is marked –
+with nothing to follow) and a CSV of every second in
 `~/.cache/desktop-aura/fan-test/`. It holds the load just under the panic
 lines (it eases the GPU load to hold the GPU at 83 °C, `GPU_TARGET`, and
 pauses the CPU load at `HOLD`), stops it outright at `STOP_AT`, and stops it if the fan
