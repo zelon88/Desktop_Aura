@@ -16,7 +16,12 @@ service runs `--restore` after it.
 
 Safety
   - A sensor that can't be read for SENSOR_GRACE seconds runs the fans that
-    follow it at FAILSAFE_PERCENT (unless the sensor is "optional").
+    follow it at FAILSAFE_PERCENT (unless the sensor is "optional"). A
+    card's fan whose own sensor (one on its chip) can't be read runs flat
+    out even then: the card isn't answering.
+  - A fan marked "optional" (a card whose driver may not be loaded) is left
+    out when its chip isn't there at start, and the others are controlled
+    as usual; any other missing fan keeps the controller from starting.
   - At a sensor's PANIC temperature every fan runs flat out, until it is
     PANIC_RELEASE degrees under it and PANIC_HOLD seconds have passed.
   - No fan goes below its "min", or below what --calibrate measured it needs
@@ -92,7 +97,9 @@ PANIC_HOLD = 20.0          # seconds, at least, that a panic keeps every fan fla
 #                                           board's header, or a card's fan its
 #                                           driver shows the same way (nouveau, amdgpu)
 #    "curves": {sensor: [(°C, percent), ...]},
-#    "min": percent, "max": percent}        optional, default 20 and 100
+#    "min": percent, "max": percent,        optional, default 20 and 100
+#    "optional": True}                      optional: left out, not an error,
+#                                           when its chip is missing at start
 # or, for an NVIDIA card's own fans (all of them, at one speed; the driver
 # sets the lowest speed allowed, and the card's own curve takes them back
 # whenever the controller stops):
@@ -110,6 +117,7 @@ DEFAULTS = {name: value for name, value in globals().items() if name.isupper()}
 HWMON = "/sys/class/hwmon"
 SERVICE = "Desktop-Aura-fans"
 FULL, MANUAL, AUTOMATIC = 0, 1, 2   # it87's pwmN_enable: full speed, set by hand, the chip's curve
+CARD_DRIVERS = ("nouveau", "amdgpu", "radeon")  # hwmon chips that belong to a graphics card's driver
 NVML_FAN_POLICY_MANUAL = 1
 
 
@@ -409,6 +417,10 @@ class Fan:
         self.stalled_since = None
         self.stalled = False
         self.reason = ""
+        if spec.get("chip") in CARD_DRIVERS:
+            # A card's driver reports the speed it set, even on its own curve.
+            self.mode_names = {**Fan.mode_names, AUTOMATIC: f"{spec['chip']} driver's curve"}
+            self.estimates = False
 
     mode_names = {FULL: "full speed", MANUAL: "set by hand", AUTOMATIC: "BIOS curve"}
     estimates = True          # current_percent() guesses from the RPM when not set by hand
@@ -442,6 +454,14 @@ class Fan:
     def register(self, percent):
         return round(percent * self.scale / 100)
 
+    def floor(self):
+        """The lowest percent its driver sets (nouveau's pwmN_min: it raises
+        anything below to that), or 0."""
+        try:
+            return read_number(self.pwm_path("_min")) * 100 / self.scale if self.locate() else 0
+        except (OSError, ValueError):
+            return 0
+
     def pwm_path(self, suffix=""):
         return os.path.join(self.folder or "", f"pwm{self.spec['pwm']}{suffix}")
 
@@ -463,7 +483,7 @@ class Fan:
         """The speed it runs at, in percent. Under the BIOS's control the speed
         register isn't what the fan gets, so it is estimated from the RPM with
         the calibration (None without one)."""
-        if self.mode() not in (MANUAL, None):
+        if self.estimates and self.mode() not in (MANUAL, None):
             return self.percent_for_rpm(self.rpm())
         try:
             return read_number(self.pwm_path()) * 100 / self.scale if self.locate() else None
@@ -488,7 +508,8 @@ class Fan:
         wanted, why = 0.0, ""
         for sensor_name, points in self.curves.items():
             sensor = sensors[sensor_name]
-            if sensor.failed(now) and not sensor.optional:
+            own = "chip" in self.spec and sensor.spec.get("chip") == self.spec["chip"]
+            if sensor.failed(now) and (own or not sensor.optional):
                 return float(FAILSAFE_PERCENT), f"{sensor_name} unreadable"
             if sensor.value is None:
                 continue
@@ -786,11 +807,18 @@ def run(sysfs, dry_run):
         lock = take_lock()
         deadline = time.monotonic() + 30  # the sensor drivers may still be loading at boot
         while True:
-            missing = sorted({fan.spec["chip"] for fan in fans if "chip" in fan.spec and not fan.locate()})
+            missing = [fan for fan in fans if "chip" in fan.spec and not fan.locate()]
             if not missing:
                 break
-            if time.monotonic() > deadline or stopping:
-                fail(f"no {', '.join(missing)} sensor chip: the fans stay under the BIOS's control")
+            needed = sorted({fan.spec["chip"] for fan in missing if not fan.spec.get("optional")})
+            if stopping or (needed and time.monotonic() > deadline):
+                fail(f"no {', '.join(needed or sorted({f.spec['chip'] for f in missing}))} sensor chip: "
+                     "the fans stay under the BIOS's control")
+            if not needed and time.monotonic() > deadline:
+                for fan in missing:
+                    say(f"{fan.name}: no {fan.spec['chip']} (its driver isn't loaded?): left out, it is optional")
+                fans = [fan for fan in fans if fan not in missing]
+                break
             time.sleep(1)
     try:
         if not dry_run:
@@ -809,8 +837,15 @@ def run(sysfs, dry_run):
                 sensor.update(now, dt)
                 if sensor.failed(now) and not sensor.reported:
                     sensor.reported = True
-                    say(f"{sensor.name} ({sensor.where()}): can't be read"
-                        + ("" if sensor.optional else f"; its fans run at {FAILSAFE_PERCENT}%"))
+                    own = [fan.name for fan in fans if sensor.name in fan.curves
+                           and "chip" in fan.spec and fan.spec["chip"] == sensor.spec.get("chip")]
+                    if not sensor.optional:
+                        then = f"; its fans run at {FAILSAFE_PERCENT}%"
+                    elif own:
+                        then = f"; {', '.join(own)}, on the same card, at {FAILSAFE_PERCENT}%"
+                    else:
+                        then = ""
+                    say(f"{sensor.name} ({sensor.where()}): can't be read{then}")
                 elif sensor.reported and sensor.failed_since is None:
                     sensor.reported = False
                     say(f"{sensor.name}: readable again")
@@ -930,7 +965,8 @@ def check(sysfs, settings_path):
     for fan in fans:
         problem = fan.problem()
         if problem:
-            problems.append(f"fan {fan.name}: {problem}")
+            note = " (optional)" if fan.spec.get("optional") else ""
+            problems.append(f"fan {fan.name}{note}: {problem}")
     hard = [p for p in problems if "(optional)" not in p]
     for problem in problems:
         print(f"  {problem}")
@@ -985,7 +1021,8 @@ def calibrate(sysfs, names):
                     results[fan.name] = {"max_rpm": 0}
                     continue
                 table, stops_below = [(100, top)], None
-                for percent in (80, 60, 50, 40, 35, 30, 25, 20, 15, 10, 5, 0):
+                floor = fan.floor()
+                for percent in (p for p in (80, 60, 50, 40, 35, 30, 25, 20, 15, 10, 5, 0) if p >= floor):
                     rpm = hold(fan, percent, 5)
                     table.append((percent, rpm))
                     if rpm == 0:
@@ -999,7 +1036,8 @@ def calibrate(sysfs, names):
                             break
                 say("  " + "  ".join(f"{p}%: {r}" for p, r in table))
                 if stops_below is None:
-                    say(f"  {fan.name}: keeps turning down to 0% ({table[-1][1]} RPM)")
+                    lowest = f"{table[-1][0]}%, its driver's floor" if floor else "0%"
+                    say(f"  {fan.name}: keeps turning down to {lowest} ({table[-1][1]} RPM)")
                 else:
                     say(f"  {fan.name}: stops below {stops_below}%, starts again at {starts_at}%")
                 results[fan.name] = {"max_rpm": top, "rpm": table,

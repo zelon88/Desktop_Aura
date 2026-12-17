@@ -434,9 +434,10 @@ service, as root, on machines whose `machine.conf` has `FANS=yes`.
 Each fan in the machine's `fans.settings.py` follows one or more sensors, each
 through its own curve of (temperature, percent) points, and runs at the
 highest speed any of them asks for. On PuterVIIII the CPU fans follow the CPU;
-the two case fans follow the CPU, the GPU, the air in the case and the
-VRMs; the chipset fan follows the chipset; and the GTX 1660 Ti's own fan
-follows the GPU:
+the two case fans follow the CPU, both GPUs, the air in the case and the
+VRMs; the chipset fan follows the chipset; and each graphics card's own fan
+follows its card, the GTX 1660 Ti's through the NVIDIA driver and the GTX
+670's through nouveau:
 
 ```python
 "SYS_FAN1": {"chip": "it8688_4008090b", "pwm": 2, "min": 25, "curves": {
@@ -446,6 +447,8 @@ follows the GPU:
     "vrm":  [(75, 25), (95, 100)]}},
 "GPU_FAN":  {"nvidia": 0, "min": 30, "curves": {
     "gpu":  [(50, 30), (60, 40), (70, 60), (76, 85), (80, 100)]}},
+"GTX670_FAN": {"chip": "nouveau", "pwm": 1, "min": 25, "optional": True, "curves": {
+    "gtx670": [(50, 27), (65, 40), (75, 60), (82, 85), (87, 100)]}},
 ```
 
 A fan is a header on the board (`chip`, the sensor chip's hwmon name, and
@@ -454,7 +457,10 @@ A fan is a header on the board (`chip`, the sensor chip's hwmon name, and
 `"nvidia": N`, the fans of NVIDIA GPU N, set through the driver's NVML
 library. The card's own curve on PuterVIIII's GTX 1660 Ti ran its fan at
 only 66-70% at 84-88 °C, so a long load reached the 87 °C panic line; this
-curve has it flat out by 80 °C.
+curve has it flat out by 80 °C. A fan marked `"optional": True` is left out
+when its chip isn't there as the service starts (a card whose driver isn't
+loaded, say), and the other fans are controlled as usual; any other missing
+fan keeps the service from starting, so the BIOS keeps every fan.
 
 It errs toward cooling:
 
@@ -464,7 +470,8 @@ It errs toward cooling:
   card's fan, that fan stays the card's, and the log says why.
 - A sensor it can't read for 10 seconds runs its fans at full speed (unless
   the sensor is marked optional, like the GPU's, whose driver can be
-  reloaded).
+  reloaded). A card's own fan runs at full speed when its card's sensor
+  can't be read, optional or not: the card isn't answering.
 - At a sensor's `PANIC` temperature, every fan runs flat out, until the
   sensor is 4 °C under it and 20 seconds have passed (`PANIC_RELEASE`,
   `PANIC_HOLD`), so a temperature sitting on the line doesn't flap them.
@@ -486,7 +493,9 @@ sudo systemctl stop Desktop-Aura-fans               # the BIOS takes the fans ba
 threads on matrix math, then the NVIDIA GPU on a CUDA kernel, then both,
 then the GPU alone, then a cool-down) on a full-screen view of every
 temperature, each fan's speed, RPM and the sensor driving it, with a
-verdict at the end and a CSV of every second in
+verdict at the end (a fan passes if it sped up when its curves asked it to;
+one whose sensors the load never warmed, like the chipset's or the GTX
+670's, is marked – with nothing to follow) and a CSV of every second in
 `~/.cache/desktop-aura/fan-test/`. It holds the load just under the panic
 lines (it eases the GPU load to hold the GPU at 83 °C, `GPU_TARGET`, and
 pauses the CPU load at `HOLD`), stops it outright at `STOP_AT`, and stops it if the fan
@@ -555,7 +564,7 @@ Tools), which opens its menu in a terminal. Run alone, it shows the same menu:
   ●  Lights        on   meters running · ckb-next and OpenRGB up
   ●  elecdex       on   5 windows open · opens at login
   ●  Screensaver   on   Codestream after 10 min
-  ●  Fans          on   6 fans · cpu 56°  gpu 57°
+  ●  Fans          on   7 fans · cpu 56°  gpu 57°
   ●  Look          on   applied
   ●  Login screen  on   SDDM theme desktop-aura
   ●  it87 driver   on   loaded

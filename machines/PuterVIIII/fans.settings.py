@@ -1,5 +1,5 @@
 # Fan control for PuterVIIII (GIGABYTE X570 AORUS ULTRA, Ryzen 7 2700X with a
-# Wraith Prism, GTX 1660 Ti, whose own fan it sets too). setup.sh installs this file as
+# Wraith Prism, GTX 1660 Ti and GTX 670, whose own fans it sets too). setup.sh installs this file as
 # /etc/desktop-aura/fans.settings.py and restarts the Desktop-Aura-fans service.
 # Only plain values here (numbers, text, lists, dicts): the controller runs as
 # root, so it reads this file and never runs it.
@@ -19,6 +19,9 @@ SENSORS = {
     # can't be asked, the case fans go on following the rest (the card's
     # own fans still cool it).
     "gpu": {"nvidia": True, "optional": True},
+    # The GTX 670, through nouveau (the NVIDIA driver doesn't drive it).
+    # Optional: in a boot without nouveau the case fans go on without it.
+    "gtx670": {"chip": "nouveau", "input": "temp1", "optional": True},
     # The board's sensors (names from `sensors`, Gigabyte's labels).
     "case": {"chip": "it8688_4008090b", "input": "temp1"},      # System 1
     "vrm": {"chip": "it8688_4008090b", "input": "temp5"},       # VRM MOS
@@ -26,7 +29,7 @@ SENSORS = {
 }
 
 # Every fan runs flat out above any of these (°C).
-PANIC = {"cpu": 82, "gpu": 87, "vrm": 100, "chipset": 85, "case": 55}
+PANIC = {"cpu": 82, "gpu": 87, "gtx670": 88, "vrm": 100, "chipset": 85, "case": 55}
 
 # The fan headers (pwmN = fanN on the IT8688E). The IT8792E's three headers
 # (SYS_FAN4, SYS_FAN5_PUMP, SYS_FAN6_PUMP) have nothing plugged in.
@@ -36,16 +39,18 @@ FANS = {
                 "curves": {"cpu": [(45, 30), (60, 40), (70, 60), (78, 85), (82, 100)]}},
     "CPU_OPT": {"chip": "it8688_4008090b", "pwm": 5, "min": 30,
                 "curves": {"cpu": [(45, 30), (60, 40), (70, 60), (78, 85), (82, 100)]}},
-    # The case fans: whichever of the CPU, the GPU, the case air and the VRM
-    # needs the most air. A hot GPU speeds them up; the BIOS can't see it.
+    # The case fans: whichever of the CPU, the GPUs, the case air and the VRM
+    # needs the most air. A hot GPU speeds them up; the BIOS can't see either.
     "SYS_FAN1": {"chip": "it8688_4008090b", "pwm": 2, "min": 25,
                  "curves": {"cpu": [(50, 25), (70, 50), (80, 80)],
                             "gpu": [(50, 25), (65, 45), (75, 70), (83, 100)],
+                            "gtx670": [(55, 25), (70, 45), (80, 70), (87, 100)],
                             "case": [(38, 25), (44, 55), (50, 100)],
                             "vrm": [(75, 25), (95, 100)]}},
     "SYS_FAN2": {"chip": "it8688_4008090b", "pwm": 3, "min": 25,
                  "curves": {"cpu": [(50, 25), (70, 50), (80, 80)],
                             "gpu": [(50, 25), (65, 45), (75, 70), (83, 100)],
+                            "gtx670": [(55, 25), (70, 45), (80, 70), (87, 100)],
                             "case": [(38, 25), (44, 55), (50, 100)],
                             "vrm": [(75, 25), (95, 100)]}},
     # The chipset's own small fan: it follows the chipset alone. It whines
@@ -58,4 +63,11 @@ FANS = {
     # line; this curve is full by 80 °C. The driver allows 27-100%.
     "GPU_FAN": {"nvidia": 0, "min": 30,
                 "curves": {"gpu": [(50, 30), (60, 40), (70, 60), (76, 85), (80, 100)]}},
+    # The GTX 670's own fans, through nouveau, which allows 20-100%. nouveau's
+    # curve held them at 27% (930 RPM) at 44 °C on the desktop; this one is as
+    # quiet there and full by 87 °C, under nouveau's own boost to 100% at
+    # 90 °C. Optional: left out in a boot without nouveau. With nouveau but no
+    # temperature from it, the fan runs flat out.
+    "GTX670_FAN": {"chip": "nouveau", "pwm": 1, "min": 25, "optional": True,
+                   "curves": {"gtx670": [(50, 27), (65, 40), (75, 60), (82, 85), (87, 100)]}},
 }
