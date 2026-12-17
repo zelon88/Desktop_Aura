@@ -1,0 +1,27 @@
+[Unit]
+Description=Desktop-Aura fan control (curves in /etc/desktop-aura/fans.settings.py)
+Documentation=file:///usr/local/libexec/desktop-aura-fans
+# The sensor drivers (it87, k10temp) load before this. The controller waits up
+# to 30 s for its chips anyway, and leaves the fans to the BIOS without them.
+After=systemd-modules-load.service
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/desktop-aura-fans
+# Whatever stops it (a stop, a crash, a kill, the watchdog), the fans go back
+# under the BIOS's own control.
+ExecStopPost=/usr/bin/python3 -I /usr/local/libexec/desktop-aura-fans --restore
+# It checks in every second; if it hangs for 20 s, systemd stops it.
+WatchdogSec=20
+# Stay dead when killed or stopped: never restart automatically.
+Restart=no
+RuntimeDirectory=desktop-aura-fans
+RuntimeDirectoryPreserve=no
+StateDirectory=desktop-aura
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

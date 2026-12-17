@@ -1,0 +1,817 @@
+#!/usr/bin/env python3
+"""
+aura-fans: Desktop-Aura's fan control.
+
+Sets the motherboard's fan speeds from temperature curves: each fan follows one
+or more sensors (CPU, GPU, case, chipset, ...), each through its own curve, and
+runs at the highest speed any of them asks for. That lets the case fans speed
+up for a hot GPU, which the BIOS can't see.
+
+It runs as root, as the Desktop-Aura-fans system service, with its settings
+in /etc/desktop-aura/fans.settings.py (setup.sh installs the machine's
+machines/<name>/fans.settings.py there). When it stops, for any reason, the
+fans go back to the BIOS's own control: the service runs `--restore` after it.
+
+Safety
+  - A sensor that can't be read for SENSOR_GRACE seconds runs the fans that
+    follow it at FAILSAFE_PERCENT (unless the sensor is "optional").
+  - Above a sensor's PANIC temperature every fan runs flat out.
+  - No fan goes below its "min", or below what --calibrate measured it needs
+    to keep turning, plus a margin.
+  - A fan that stops turning while it should spin is run flat out and logged.
+  - Fans speed up fast and slow down gently, so they don't hunt.
+  - If the BIOS takes a fan back (after a suspend, say), it is taken again.
+
+Usage
+  aura-fans.py --status          each fan's speed now and what the curves ask
+                                 for (no root needed)
+  aura-fans.py --dry-run         run the control loop, printing instead of
+                                 setting anything (no root needed)
+  aura-fans.py                   run the control loop (root; the service does)
+  aura-fans.py --restore         give the fans back to the BIOS (root)
+  aura-fans.py --calibrate [FAN ...]
+                                 measure how slow each fan can turn (root; stop
+                                 the service first). Takes about 90 s a fan.
+  aura-fans.py --check           check the settings and find every sensor and fan
+  --settings FILE                settings (default: /etc/desktop-aura/fans.settings.py,
+                                 else fans.settings.py next to this file)
+  --sysfs DIR                    read hwmon devices from DIR, not /sys/class/hwmon
+                                 (for tests)
+
+The settings file holds NAME = value lines, Python literals only (it is read,
+never run, since this runs as root). Any UPPER_CASE name below can be set.
+"""
+
+import argparse
+import ast
+import copy
+import ctypes
+import fcntl
+import glob
+import json
+import os
+import signal
+import socket
+import sys
+import time
+
+# ---------------------------------------------------------------------------
+# Settings
+
+INTERVAL = 1.0             # seconds between readings
+RISE_SMOOTHING = 2.0       # seconds a temperature takes to catch up with a rise (a 1 s spike barely counts)
+FALL_SMOOTHING = 6.0       # seconds it takes to follow a fall
+RISE_PER_SECOND = 25.0     # the most a fan speeds up, in percent a second
+FALL_PER_SECOND = 2.0      # the most a fan slows down, in percent a second
+FAILSAFE_PERCENT = 100     # for a fan that follows a sensor that can't be read
+SENSOR_GRACE = 10.0        # seconds a sensor may fail before that happens
+MIN_MARGIN = 8             # percent above the calibrated stopping point, at least
+STALL_SECONDS = 15.0       # a fan reading 0 RPM this long while it should turn has stalled
+REFRESH_SECONDS = 30.0     # write every fan's speed again this often, even unchanged
+
+# Where each temperature comes from, by a name the fans use. A sensor is
+#   {"chip": hwmon name, "label": its tempN_label}   e.g. k10temp's "Tdie"
+#   {"chip": hwmon name, "input": "tempN"}
+#   {"nvidia": True}                                  the hottest NVIDIA GPU
+# plus, optionally, "optional": True (fans ignore it while it can't be read,
+# instead of running flat out) and "offset": degrees added to the reading.
+SENSORS = {
+    "cpu": {"chip": "k10temp", "label": "Tdie"},
+}
+
+# Above these temperatures (°C), by sensor, every fan runs at 100%.
+PANIC = {"cpu": 90}
+
+# The fans: {name: fan}. A fan is
+#   {"chip": hwmon name, "pwm": N,          its pwmN (and fanN for its speed)
+#    "curves": {sensor: [(°C, percent), ...]},
+#    "min": percent, "max": percent}        optional, default 20 and 100
+# A curve is straight lines between its points, flat beyond the ends; the fan
+# runs at the highest of its curves.
+FANS = {}
+
+STATE_DIR = "/run/desktop-aura-fans"            # what the fans were set to before
+CALIBRATION_FILE = "/var/lib/desktop-aura/fans-calibration.json"
+SETTINGS_FILE = "/etc/desktop-aura/fans.settings.py"
+
+DEFAULTS = {name: value for name, value in globals().items() if name.isupper()}
+
+HWMON = "/sys/class/hwmon"
+SERVICE = "Desktop-Aura-fans"
+MANUAL, AUTOMATIC = 1, 2   # it87's pwmN_enable: 0 = full speed, 1 = set by hand, 2 = the chip's curve
+
+
+def say(message):
+    print(message, flush=True)
+
+
+def fail(message):
+    print(f"aura-fans: {message}", file=sys.stderr, flush=True)
+    sys.exit(1)
+
+
+def read_settings(path):
+    """{NAME: value} from a settings file of NAME = literal lines."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            tree = ast.parse(f.read(), path)
+    except OSError as e:
+        fail(f"can't read {path}: {e.strerror}")
+    except SyntaxError as e:
+        fail(f"{path}, line {e.lineno}: {e.msg}")
+    values = {}
+    for node in tree.body:
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+            continue  # a docstring
+        if not (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)):
+            fail(f"{path}, line {node.lineno}: only NAME = value lines are allowed")
+        name = node.targets[0].id
+        if name not in DEFAULTS:
+            fail(f"{path}, line {node.lineno}: {name} isn't a setting")
+        try:
+            values[name] = ast.literal_eval(node.value)
+        except ValueError:
+            fail(f"{path}, line {node.lineno}: {name} must be a plain value "
+                 "(numbers, text, lists, dicts), not an expression")
+    return values
+
+
+def check_settings(settings):
+    """Problems with the fans and sensors settings, as text, or []."""
+    problems = []
+    sensors, fans = settings["SENSORS"], settings["FANS"]
+    for name, spec in sensors.items():
+        if not isinstance(spec, dict) or not (("chip" in spec and ("label" in spec or "input" in spec))
+                                              or spec.get("nvidia")):
+            problems.append(f"sensor {name}: needs chip and label or input, or nvidia")
+    for name, fan in fans.items():
+        if not isinstance(fan, dict) or "chip" not in fan or not isinstance(fan.get("pwm"), int):
+            problems.append(f"fan {name}: needs chip and pwm (a number)")
+            continue
+        curves = fan.get("curves") or {}
+        if not curves:
+            problems.append(f"fan {name}: has no curves")
+        for sensor, points in curves.items():
+            if sensor not in sensors:
+                problems.append(f"fan {name}: follows {sensor}, which isn't in SENSORS")
+            try:
+                points = [(float(t), float(p)) for t, p in points]
+            except (TypeError, ValueError):
+                problems.append(f"fan {name}: the {sensor} curve must be (°C, percent) pairs")
+                continue
+            if not points or any(b[0] <= a[0] for a, b in zip(points, points[1:])):
+                problems.append(f"fan {name}: the {sensor} curve's temperatures must rise")
+            if any(not 0 <= p <= 100 for _, p in points):
+                problems.append(f"fan {name}: the {sensor} curve's percentages must be 0-100")
+        if not 0 <= fan.get("min", 20) <= fan.get("max", 100) <= 100:
+            problems.append(f"fan {name}: needs 0 <= min <= max <= 100")
+    for name in settings["PANIC"]:
+        if name not in sensors:
+            problems.append(f"PANIC names {name}, which isn't in SENSORS")
+    return problems
+
+
+def curve(points, temp):
+    """The percent a curve gives at temp."""
+    points = [(float(t), float(p)) for t, p in points]
+    if temp <= points[0][0]:
+        return points[0][1]
+    for (t0, p0), (t1, p1) in zip(points, points[1:]):
+        if temp <= t1:
+            return p0 + (p1 - p0) * (temp - t0) / (t1 - t0)
+    return points[-1][1]
+
+
+# ---------------------------------------------------------------------------
+# Hardware
+
+def find_chip(name, sysfs):
+    """The hwmon folder whose name is name, or None."""
+    for folder in sorted(glob.glob(os.path.join(sysfs, "hwmon*"))):
+        try:
+            with open(os.path.join(folder, "name")) as f:
+                if f.read().strip() == name:
+                    return folder
+        except OSError:
+            pass
+    return None
+
+
+def read_number(path):
+    with open(path) as f:
+        return int(f.read().strip())
+
+
+def write_number(path, value):
+    with open(path, "w") as f:
+        f.write(f"{int(value)}\n")
+
+
+class Nvidia:
+    """The hottest NVIDIA GPU's temperature, through NVML (the driver's own library)."""
+
+    def __init__(self):
+        self.lib = None
+        self.handles = []
+        self.retry_at = 0.0
+
+    def start(self):
+        if self.lib is not None or time.monotonic() < self.retry_at:
+            return self.lib is not None
+        self.retry_at = time.monotonic() + 30
+        try:
+            lib = ctypes.CDLL("libnvidia-ml.so.1")
+            if lib.nvmlInit_v2() != 0:
+                return False
+            count = ctypes.c_uint()
+            if lib.nvmlDeviceGetCount_v2(ctypes.byref(count)) != 0:
+                return False
+            handles = []
+            for k in range(count.value):
+                handle = ctypes.c_void_p()
+                if lib.nvmlDeviceGetHandleByIndex_v2(k, ctypes.byref(handle)) == 0:
+                    handles.append(handle)
+        except (OSError, AttributeError):
+            return False
+        self.lib, self.handles = lib, handles
+        return True
+
+    def temperature(self):
+        if not self.start():
+            return None
+        temps = []
+        for handle in self.handles:
+            temp = ctypes.c_uint()
+            if self.lib.nvmlDeviceGetTemperature(handle, 0, ctypes.byref(temp)) == 0:
+                temps.append(float(temp.value))
+        if not temps:
+            self.lib = None  # start over next time: the driver may have reloaded
+            return None
+        return max(temps)
+
+
+class Sensor:
+    def __init__(self, name, spec, sysfs, nvidia):
+        self.name = name
+        self.spec = spec
+        self.sysfs = sysfs
+        self.nvidia = nvidia
+        self.optional = bool(spec.get("optional"))
+        self.offset = float(spec.get("offset", 0))
+        self.path = None
+        self.value = None          # smoothed, °C
+        self.raw = None
+        self.failed_since = None
+        self.reported = False      # its failure has been logged
+
+    def where(self):
+        if self.spec.get("nvidia"):
+            return "NVIDIA GPU (NVML)"
+        return f"{self.spec['chip']} {self.spec.get('label') or self.spec.get('input')}"
+
+    def locate(self):
+        """The tempN_input file, found again if the device has moved."""
+        if self.path and os.path.exists(self.path):
+            return self.path
+        self.path = None
+        folder = find_chip(self.spec["chip"], self.sysfs)
+        if not folder:
+            return None
+        if "input" in self.spec:
+            path = os.path.join(folder, f"{self.spec['input']}_input")
+            self.path = path if os.path.exists(path) else None
+            return self.path
+        for label in sorted(glob.glob(os.path.join(folder, "temp*_label"))):
+            try:
+                with open(label) as f:
+                    if f.read().strip() == self.spec["label"]:
+                        self.path = label[:-len("_label")] + "_input"
+                        return self.path
+            except OSError:
+                pass
+        return None
+
+    def read_raw(self):
+        """°C now, or None."""
+        if self.spec.get("nvidia"):
+            temp = self.nvidia.temperature()
+        else:
+            path = self.locate()
+            try:
+                temp = read_number(path) / 1000 if path else None
+            except (OSError, ValueError):
+                self.path, temp = None, None
+        if temp is None or not -20 < temp < 150:
+            return None
+        return temp + self.offset
+
+    def update(self, now, dt):
+        self.raw = self.read_raw()
+        if self.raw is None:
+            if self.failed_since is None:
+                self.failed_since = now
+            return
+        self.failed_since = None
+        if self.value is None:
+            self.value = self.raw
+        else:
+            # Rises are followed faster than falls, so a moment's idle doesn't
+            # slow the fans that a load just sped up.
+            seconds = RISE_SMOOTHING if self.raw > self.value else FALL_SMOOTHING
+            weight = 1.0 if seconds <= 0 else min(1.0, dt / seconds)
+            self.value += (self.raw - self.value) * weight
+
+    def failed(self, now):
+        """Whether it has been unreadable past the grace period."""
+        return self.failed_since is not None and now - self.failed_since >= SENSOR_GRACE
+
+
+class Fan:
+    def __init__(self, name, spec, sysfs, calibration):
+        self.name = name
+        self.spec = spec
+        self.sysfs = sysfs
+        self.curves = spec["curves"]
+        self.minimum = float(spec.get("min", 20))
+        self.maximum = float(spec.get("max", 100))
+        stops = calibration.get(name, {}).get("stops_below")
+        if stops is not None:
+            self.minimum = max(self.minimum, min(100.0, float(stops) + MIN_MARGIN))
+        self.folder = None
+        self.duty = None           # percent, as last set
+        self.written_at = 0.0
+        self.original = None       # (enable, pwm) before we took it
+        self.spinning_seen = False
+        self.stalled_since = None
+        self.stalled = False
+        self.reason = ""
+
+    def locate(self):
+        if self.folder and os.path.exists(self.pwm_path()):
+            return self.folder
+        self.folder = find_chip(self.spec["chip"], self.sysfs)
+        return self.folder
+
+    def pwm_path(self, suffix=""):
+        return os.path.join(self.folder or "", f"pwm{self.spec['pwm']}{suffix}")
+
+    def rpm(self):
+        if not self.locate():
+            return None
+        try:
+            return read_number(os.path.join(self.folder, f"fan{self.spec.get('fan', self.spec['pwm'])}_input"))
+        except (OSError, ValueError):
+            return None
+
+    def mode(self):
+        try:
+            return read_number(self.pwm_path("_enable")) if self.locate() else None
+        except (OSError, ValueError):
+            return None
+
+    def current_percent(self):
+        try:
+            return read_number(self.pwm_path()) * 100 / 255 if self.locate() else None
+        except (OSError, ValueError):
+            return None
+
+    def target(self, sensors, now, panic):
+        """(percent the curves ask for, why)."""
+        if panic:
+            return 100.0, panic
+        wanted, why = 0.0, ""
+        for sensor_name, points in self.curves.items():
+            sensor = sensors[sensor_name]
+            if sensor.failed(now) and not sensor.optional:
+                return float(FAILSAFE_PERCENT), f"{sensor_name} unreadable"
+            if sensor.value is None:
+                continue
+            percent = curve(points, sensor.value)
+            if percent >= wanted:
+                wanted, why = percent, f"{sensor_name} {sensor.value:.0f}°C"
+        if self.stalled:
+            return 100.0, "stalled"
+        return min(self.maximum, max(self.minimum, wanted)), why
+
+    def take(self):
+        """Switch to manual control, remembering how it was."""
+        if not self.locate():
+            raise OSError(f"no {self.spec['chip']}")
+        self.original = (read_number(self.pwm_path("_enable")), read_number(self.pwm_path()))
+        if self.original[0] != MANUAL:
+            write_number(self.pwm_path("_enable"), MANUAL)
+
+    def set(self, percent, now):
+        """Write percent if it changed (or is due a refresh); take the fan back
+        if something switched it out of manual mode."""
+        if not self.locate():
+            return
+        if self.mode() != MANUAL:
+            say(f"{self.name}: was switched to mode {self.mode()}; taking it back")
+            write_number(self.pwm_path("_enable"), MANUAL)
+            self.written_at = 0.0
+        value = round(percent * 255 / 100)
+        if self.duty is None or round(self.duty * 255 / 100) != value or now - self.written_at >= REFRESH_SECONDS:
+            write_number(self.pwm_path(), value)
+            self.written_at = now
+        self.duty = percent
+
+    def restore(self):
+        if self.original and self.locate():
+            enable, pwm = self.original
+            write_number(self.pwm_path(), pwm)
+            write_number(self.pwm_path("_enable"), enable)
+
+    def watch_stall(self, now):
+        """Flag a fan that stopped turning though it should be."""
+        rpm = self.rpm()
+        if rpm is None:
+            return
+        if rpm > 0:
+            self.spinning_seen = True
+            if self.stalled:
+                say(f"{self.name}: turning again ({rpm} RPM)")
+            self.stalled_since, self.stalled = None, False
+            return
+        if not self.spinning_seen or (self.duty or 0) < self.minimum:
+            return
+        if self.stalled_since is None:
+            self.stalled_since = now
+        elif not self.stalled and now - self.stalled_since >= STALL_SECONDS:
+            self.stalled = True
+            say(f"{self.name}: 0 RPM for {STALL_SECONDS:.0f} s at {self.duty:.0f}%: stalled? Running it flat out")
+
+
+# ---------------------------------------------------------------------------
+# The control loop
+
+def notify(message):
+    """Tell systemd (Type=notify): READY=1, WATCHDOG=1, STOPPING=1."""
+    address = os.environ.get("NOTIFY_SOCKET")
+    if not address:
+        return
+    if address.startswith("@"):
+        address = "\0" + address[1:]
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+            s.sendto(message.encode(), address)
+    except OSError:
+        pass
+
+
+def load_calibration():
+    try:
+        with open(CALIBRATION_FILE) as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def build(sysfs):
+    nvidia = Nvidia()
+    sensors = {name: Sensor(name, spec, sysfs, nvidia) for name, spec in SENSORS.items()}
+    calibration = load_calibration()
+    fans = [Fan(name, spec, sysfs, calibration) for name, spec in FANS.items()]
+    return sensors, fans
+
+
+def panic_reason(sensors):
+    for name, limit in PANIC.items():
+        value = sensors[name].raw
+        if value is not None and value >= limit:
+            return f"{name} {value:.0f}°C >= {limit}°C"
+    return ""
+
+
+def slew(current, target, dt):
+    if current is None:
+        return target
+    if target > current:
+        return min(target, current + RISE_PER_SECOND * dt)
+    return max(target, current - FALL_PER_SECOND * dt)
+
+
+def save_state(fans):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    state = {fan.name: {"chip": fan.spec["chip"], "pwm": fan.spec["pwm"],
+                        "enable": fan.original[0], "value": fan.original[1]}
+             for fan in fans if fan.original}
+    path = os.path.join(STATE_DIR, "state.json")
+    with open(path + ".new", "w") as f:
+        json.dump(state, f)
+    os.replace(path + ".new", path)
+
+
+def write_status(sensors, fans, now):
+    status = {"time": time.time(),
+              "sensors": {s.name: s.value for s in sensors.values()},
+              "fans": {fan.name: {"percent": fan.duty, "rpm": fan.rpm(), "reason": fan.reason}
+                       for fan in fans}}
+    path = os.path.join(STATE_DIR, "status.json")
+    try:
+        with open(path + ".new", "w") as f:
+            json.dump(status, f)
+        os.chmod(path + ".new", 0o644)
+        os.replace(path + ".new", path)
+    except OSError:
+        pass
+
+
+def take_lock():
+    """An exclusive lock while the fans are under control: one controller at a time."""
+    os.makedirs(STATE_DIR, exist_ok=True)
+    handle = open(os.path.join(STATE_DIR, "lock"), "w")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        fail(f"the fans are already under control (the {SERVICE} service?); stop it first: "
+             f"sudo systemctl stop {SERVICE}")
+    return handle
+
+
+def run(sysfs, dry_run):
+    sensors, fans = build(sysfs)
+    stopping = []
+    signal.signal(signal.SIGTERM, lambda *_: stopping.append(1))
+    signal.signal(signal.SIGINT, lambda *_: stopping.append(1))
+    lock = None
+    if not dry_run:
+        lock = take_lock()
+        deadline = time.monotonic() + 30  # the sensor drivers may still be loading at boot
+        while True:
+            missing = sorted({fan.spec["chip"] for fan in fans if not fan.locate()})
+            if not missing:
+                break
+            if time.monotonic() > deadline or stopping:
+                fail(f"no {', '.join(missing)} sensor chip: the fans stay under the BIOS's control")
+            time.sleep(1)
+    try:
+        if not dry_run:
+            for fan in fans:
+                fan.take()
+            save_state(fans)
+            say("controlling " + ", ".join(f"{f.name} (min {f.minimum:.0f}%)" for f in fans))
+        notify("READY=1")
+        last = time.monotonic()
+        last_print = 0.0
+        while not stopping:
+            now = time.monotonic()
+            dt, last = max(0.001, now - last), now
+            for sensor in sensors.values():
+                sensor.update(now, dt)
+                if sensor.failed(now) and not sensor.reported:
+                    sensor.reported = True
+                    say(f"{sensor.name} ({sensor.where()}): can't be read"
+                        + ("" if sensor.optional else f"; its fans run at {FAILSAFE_PERCENT}%"))
+                elif sensor.reported and sensor.failed_since is None:
+                    sensor.reported = False
+                    say(f"{sensor.name}: readable again")
+            panic = panic_reason(sensors)
+            for fan in fans:
+                target, fan.reason = fan.target(sensors, now, panic)
+                duty = slew(fan.duty, target, dt)
+                if dry_run:
+                    fan.duty = duty
+                else:
+                    fan.set(duty, now)
+                    fan.watch_stall(now)
+            if not dry_run:
+                write_status(sensors, fans, now)
+            if dry_run and now - last_print >= 5:
+                last_print = now
+                temps = "  ".join(f"{s.name} {s.value:.1f}" if s.value is not None else f"{s.name} ?"
+                                  for s in sensors.values())
+                say(f"[{temps}]  " + "  ".join(f"{fan.name} {fan.duty:.0f}% ({fan.reason})"
+                                               for fan in fans))
+            notify("WATCHDOG=1")
+            time.sleep(max(0.05, INTERVAL - (time.monotonic() - now)))
+    finally:
+        notify("STOPPING=1")
+        if not dry_run:
+            for fan in fans:
+                try:
+                    fan.restore()
+                except OSError as e:
+                    say(f"{fan.name}: couldn't give it back to the BIOS: {e}")
+            say("fans back under the BIOS's control")
+        if lock:
+            lock.close()
+
+
+def restore(sysfs):
+    """Put each fan back as it was before the controller took it (or, without
+    a record, under the chip's automatic control)."""
+    try:
+        with open(os.path.join(STATE_DIR, "state.json")) as f:
+            state = json.load(f)
+    except (OSError, ValueError):
+        state = {}
+    for name, spec in FANS.items():
+        saved = state.get(name, {})
+        folder = find_chip(spec["chip"], sysfs)
+        if not folder:
+            continue
+        pwm = os.path.join(folder, f"pwm{spec['pwm']}")
+        try:
+            if "value" in saved:
+                write_number(pwm, saved["value"])
+            write_number(pwm + "_enable", saved.get("enable", AUTOMATIC))
+        except OSError as e:
+            say(f"{name}: {e}")
+    say("fans back under the BIOS's control")
+
+
+# ---------------------------------------------------------------------------
+# Status, checks and calibration
+
+MODES = {0: "full speed", 1: "set by hand", 2: "BIOS curve"}
+
+
+def status(sysfs):
+    sensors, fans = build(sysfs)
+    now = time.monotonic()
+    for sensor in sensors.values():
+        sensor.update(now, 0)
+        if sensor.raw is None:
+            sensor.failed_since = now - SENSOR_GRACE  # show what the controller would do
+    panic = panic_reason(sensors)
+    print("Sensors")
+    for sensor in sensors.values():
+        value = f"{sensor.raw:5.1f} °C" if sensor.raw is not None else "  unreadable"
+        print(f"  {sensor.name:<10} {value}   {sensor.where()}")
+    try:
+        with open(os.path.join(STATE_DIR, "status.json")) as f:
+            live = json.load(f)
+        if time.time() - live.get("time", 0) > 10:
+            live = None
+    except (OSError, ValueError):
+        live = None
+    print()
+    print(f"  {'Fan':<10} {'RPM':>6}  {'now':>4}  {'curves':>6}  {'min':>4}  mode")
+    for fan in fans:
+        if not fan.locate():
+            print(f"  {fan.name:<10} (no {fan.spec['chip']})")
+            continue
+        target, why = fan.target(sensors, now, panic)
+        rpm, current, mode = fan.rpm(), fan.current_percent(), fan.mode()
+        print(f"  {fan.name:<10} {rpm if rpm is not None else '?':>6}  "
+              f"{current if current is None else round(current):>3}%  {target:>5.0f}%  "
+              f"{fan.minimum:>3.0f}%  {MODES.get(mode, mode)}   {why}")
+    print()
+    if live:
+        print(f"The {SERVICE} service is controlling them.")
+    elif any(fan.mode() == MANUAL for fan in fans if fan.locate()):
+        print("Some are set by hand, but the controller isn't running.")
+    else:
+        print(f"The BIOS controls them (the {SERVICE} service isn't running).")
+    if panic:
+        print(f"PANIC: {panic}: every fan would run at 100%")
+
+
+def check(sysfs, settings_path):
+    problems = check_settings({name: globals()[name] for name in DEFAULTS})
+    sensors, fans = build(sysfs)
+    for sensor in sensors.values():
+        if sensor.read_raw() is None:
+            note = " (optional)" if sensor.optional else ""
+            problems.append(f"sensor {sensor.name}{note}: can't read {sensor.where()}")
+    for fan in fans:
+        if not fan.locate():
+            problems.append(f"fan {fan.name}: no {fan.spec['chip']} sensor chip")
+        elif not os.path.exists(fan.pwm_path("_enable")):
+            problems.append(f"fan {fan.name}: {fan.spec['chip']} has no pwm{fan.spec['pwm']}")
+    hard = [p for p in problems if "(optional)" not in p]
+    for problem in problems:
+        print(f"  {problem}")
+    print(f"{settings_path}: " + ("ok" if not hard else f"{len(hard)} problem(s)"))
+    return 0 if not hard else 1
+
+
+def calibrate(sysfs, names):
+    """Step each fan down from 100% and back up, and record where it stops."""
+    sensors, fans = build(sysfs)
+    if names:
+        unknown = set(names) - {fan.name for fan in fans}
+        if unknown:
+            fail(f"no fan named {', '.join(sorted(unknown))} in FANS")
+        fans = [fan for fan in fans if fan.name in names]
+    lock = take_lock()
+    stopping = []
+    signal.signal(signal.SIGTERM, lambda *_: stopping.append(1))
+    signal.signal(signal.SIGINT, lambda *_: stopping.append(1))
+    results = load_calibration()
+
+    def hold(fan, percent, seconds):
+        """Run fan at percent for seconds; its RPM at the end. Stops early,
+        and raises, if something gets too hot or the user interrupts."""
+        write_number(fan.pwm_path(), round(percent * 255 / 100))
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            time.sleep(0.5)
+            for sensor in sensors.values():
+                sensor.update(time.monotonic(), 0.5)
+            reason = panic_reason(sensors)
+            hot = [s for s in sensors.values() if s.name == "cpu" and s.raw and s.raw >= 75]
+            if reason or hot or stopping:
+                raise RuntimeError(reason or (f"cpu {hot[0].raw:.0f}°C" if hot else "interrupted"))
+        return fan.rpm() or 0
+
+    try:
+        for fan in fans:
+            if not fan.locate():
+                say(f"{fan.name}: no {fan.spec['chip']}: skipped")
+                continue
+            fan.take()
+            say(f"{fan.name}: measuring (about 90 s)")
+            try:
+                top = hold(fan, 100, 8)
+                if top == 0:
+                    say(f"  {fan.name}: 0 RPM at 100%: nothing to measure (no fan, or no speed signal)")
+                    results[fan.name] = {"max_rpm": 0}
+                    continue
+                table, stops_below = [(100, top)], None
+                for percent in (80, 60, 50, 40, 35, 30, 25, 20, 15, 10, 5, 0):
+                    rpm = hold(fan, percent, 5)
+                    table.append((percent, rpm))
+                    if rpm == 0:
+                        stops_below = table[-2][0]
+                        break
+                starts_at = None
+                if stops_below is not None:
+                    for percent in range(table[-1][0], 101, 5):
+                        if hold(fan, percent, 5) > 0:
+                            starts_at = percent
+                            break
+                say("  " + "  ".join(f"{p}%: {r}" for p, r in table))
+                if stops_below is None:
+                    say(f"  {fan.name}: keeps turning down to 0% ({table[-1][1]} RPM)")
+                else:
+                    say(f"  {fan.name}: stops below {stops_below}%, starts again at {starts_at}%")
+                results[fan.name] = {"max_rpm": top, "rpm": table,
+                                     "stops_below": stops_below if stops_below is not None else 0,
+                                     "starts_at": starts_at}
+            finally:
+                fan.restore()
+    except RuntimeError as e:
+        say(f"stopped: {e}; every fan is back under the BIOS's control")
+        return 1
+    finally:
+        for fan in fans:
+            try:
+                fan.restore()
+            except OSError:
+                pass
+        lock.close()
+    os.makedirs(os.path.dirname(CALIBRATION_FILE), exist_ok=True)
+    with open(CALIBRATION_FILE, "w") as f:
+        json.dump(results, f, indent=1)
+    say(f"saved to {CALIBRATION_FILE}: the controller keeps each fan {MIN_MARGIN}% above where it stopped.")
+    say(f"Restart the controller to use it: sudo systemctl restart {SERVICE}")
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(allow_abbrev=False, description="Desktop-Aura's fan control.")
+    what = parser.add_mutually_exclusive_group()
+    what.add_argument("--status", action="store_true", help="show each fan and what the curves ask for")
+    what.add_argument("--dry-run", action="store_true", help="run the loop without setting anything")
+    what.add_argument("--restore", action="store_true", help="give the fans back to the BIOS")
+    what.add_argument("--calibrate", nargs="*", metavar="FAN", help="measure how slow each fan can turn")
+    what.add_argument("--check", action="store_true", help="check the settings and hardware")
+    parser.add_argument("--settings", metavar="FILE")
+    parser.add_argument("--sysfs", metavar="DIR", default=HWMON, help=argparse.SUPPRESS)
+    args = parser.parse_args()
+
+    path = args.settings
+    if not path:
+        here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fans.settings.py")
+        path = SETTINGS_FILE if os.path.exists(SETTINGS_FILE) else here
+    values = copy.deepcopy(DEFAULTS)
+    values.update(read_settings(path))
+    globals().update(values)
+    problems = check_settings(values)
+    if problems and not args.check:
+        fail(f"{path}:\n  " + "\n  ".join(problems))
+
+    if args.status:
+        status(args.sysfs)
+    elif args.check:
+        sys.exit(check(args.sysfs, path))
+    elif args.restore:
+        restore(args.sysfs)
+    elif args.calibrate is not None:
+        if os.geteuid() != 0 and args.sysfs == HWMON:
+            fail("calibrating sets the fans: run it with sudo")
+        sys.exit(calibrate(args.sysfs, args.calibrate))
+    else:
+        if not args.dry_run and os.geteuid() != 0 and args.sysfs == HWMON:
+            fail("setting the fans needs root; --status and --dry-run don't")
+        if not FANS:
+            fail(f"{path} names no FANS")
+        run(args.sysfs, args.dry_run)
+
+
+if __name__ == "__main__":
+    main()

@@ -7,10 +7,12 @@ saved from it. A fork keeps its own machines here, next to the others.
 
 | In a machine's folder | What it is | How it is used |
 |---|---|---|
-| `machine.conf` | what `setup.sh` installs on this machine besides the rest: the it87 sensor driver (`IT87=yes`), and any more apt packages (`EXTRA_PACKAGES`) | read by `setup.sh` |
+| `machine.conf` | what `setup.sh` installs on this machine besides the rest: the it87 sensor driver (`IT87=yes`), fan control (`FANS=yes`), and any more apt packages (`EXTRA_PACKAGES`) | read by `setup.sh` |
 | `ckb-monitor.settings.py` | the case lights (`RGB_LAYOUT`), temperature scales (`TEMP_SCALE`), sensors picked by hand (`SENSOR_OVERRIDES`), and any other `ckb-monitor.py` constant | installed as `~/.config/ckb-monitor.settings.py` |
 | `elecdex-monitors.settings.py` | which monitor opens which elecdex profile (`SCREENS`), and any other `elecdex-monitors.py` constant | installed as `~/.config/elecdex-monitors.settings.py` |
 | `codestream.settings.py` | what the codestream screensaver shows (`SOURCES`), its colors (`STYLE`) and pace, and any other `codestream.py` constant | installed as `~/.config/codestream.settings.py` |
+| `fans.settings.py` | the fans, their temperature curves, the sensors they follow and the panic temperatures, for `fans/aura-fans.py` | installed as `/etc/desktop-aura/fans.settings.py`, with `FANS=yes` |
+| `theme.settings.py` | the look: elecdex's theme (`THEME`), the fonts, and each monitor's wallpaper (`WALLPAPERS`), for `theme/aura-theme.py` | applied by `setup.sh` |
 | `ckb-next/ckb-next.conf` | the saved ckb-next profile | installed if you have none, or with `--profile` |
 | `openrgb/OpenRGB.json`, `openrgb/Configuration.json` | the saved OpenRGB settings and zone layout | installed if you have none, or with `--profile` |
 | `elecdex/profiles/<profile>/` | each monitor's saved elecdex settings and layouts | a missing elecdex profile is made from its saved copy |
@@ -25,6 +27,11 @@ scales. An `UPPER_CASE` name the
 script doesn't have is reported and ignored; a file that doesn't run stops
 the script with the error.
 
+`fans.settings.py` is the exception: the fan control runs as root, so its
+file is read, never run. It holds `NAME = value` lines with plain values only
+(numbers, strings, lists, dicts), and a mistake in it stops `setup.sh` before
+anything is installed.
+
 ## Which folder a computer uses
 
 `setup.sh` uses the folder named after the computer (its hostname), unless
@@ -36,7 +43,8 @@ the top of the repo, which isn't committed, so each clone keeps its own.
 
 1. Clone the repo and run `./setup.sh`. With no folder for this computer, it
    makes `machines/<hostname>` as a copy of `template/` and carries on with
-   the defaults: no case lighting, no it87 driver, elecdex's own profile on
+   the defaults: no case lighting, no it87 driver, no fan control (the BIOS
+   keeps the fans), the TRON look with contour wallpapers, elecdex's own profile on
    monitor 1 and new ones on monitors 2 to 5, and a screensaver that shows
    this repo.
 2. Fill in the settings. `~/.config/ckb-monitor.py --rgb-list` lists the

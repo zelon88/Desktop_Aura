@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- Desktop-Aura's mark: a hexagon frame with a lit core, in the accent color. -->
+  <polygon points="32,5 55.4,18.5 55.4,45.5 32,59 8.6,45.5 8.6,18.5" fill="none"
+           stroke="@accent@" stroke-width="3.5"/>
+  <polygon points="32,20 42.4,26 42.4,38 32,44 21.6,38 21.6,26" fill="@accent@"/>
+</svg>

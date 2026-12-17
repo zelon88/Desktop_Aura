@@ -58,6 +58,36 @@ IT87_VERSION="v2.0-28-g894c410-aura1"
 IT87_MODULES_LOAD="/etc/modules-load.d/it87.conf"
 IT87_SENSORS_D="/etc/sensors.d/gigabyte-it87.conf"
 
+# The design system (theme/aura-theme.py): elecdex's fonts, downloaded from
+# Google Fonts' repository at a fixed commit and checked against these SHA-256
+# sums (all three are under the SIL Open Font License), and the login screen.
+FONTS_URL="https://raw.githubusercontent.com/google/fonts/214da10a99e5a6d390cb7465c4bd217f4d3f41ce/ofl"
+FONT_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/fonts/desktop-aura"
+FONTS=(
+    "chakrapetch/ChakraPetch-Regular.ttf 98fcd638baa5c81ff0316b7538ce330ee3b23b1302726de3526d5933a8ecf986"
+    "chakrapetch/ChakraPetch-Medium.ttf d480f4f97405fac3600652e2e14fd0b14339031c0af4da11582994878f04d919"
+    "chakrapetch/ChakraPetch-SemiBold.ttf 45264de3204ddbd5fb3e14a2402acd5c630d16650ae5fc221d2c52da46a6734b"
+    "chakrapetch/ChakraPetch-Bold.ttf 65fbf76d95651697275e19db4d717c0e95a789ddd3476478b05292104db278a0"
+    "chakrapetch/OFL.txt 13831d02389d917d22fcfa6c79f98f8acbf61d230add0e73a4d4dc5f3bfb9e56"
+    "sairacondensed/SairaCondensed-Regular.ttf 8f26edd9f227794818b66f936037dc35bd22674b287087d5d19a93d554d9a6f6"
+    "sairacondensed/SairaCondensed-Medium.ttf a02d8fe45b8b7d952cb0dd341683b02ddc1b55dbd0ed89d9d438868be614b66f"
+    "sairacondensed/SairaCondensed-SemiBold.ttf 30f8ed4d078211003a9715c80c51ce031bab5c9a17e8771182e4c4599205634b"
+    "sairacondensed/SairaCondensed-Bold.ttf 560297e4bccfb8c6e643095e716b5ea2ea9d7289801ddd79ab901698ffb0dee6"
+    "sairacondensed/OFL.txt 0e2ccc5da1dd979f08ba82bca2fb61592506a1e58d3cbfc26d904f0db71bd812"
+    "jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf 48715a42ec242c21e9f02692891e147d022299a52e48d5e413e1a942193ffeda"
+    "jetbrainsmono/JetBrainsMono-Italic%5Bwght%5D.ttf 85ae2a5cd3f56baf1ce1c21a851322c58e3d8fbe8e8ad4a4d090a820dd7fe558"
+    "jetbrainsmono/OFL.txt b2fe5e8987594e9ffd1d2ca52a2f5d73eb8335243893c5d6254b5ad69269591d"
+)
+LOGIN_THEME="/usr/share/sddm/themes/desktop-aura"
+LOGIN_CONF="/etc/sddm.conf.d/30-desktop-aura.conf"
+
+# Fan control (fans/aura-fans.py), a system service run as root, so its files
+# are root's: the script, the machine's curves, and the unit.
+FANS_SERVICE="Desktop-Aura-fans.service"
+FANS_BIN="/usr/local/libexec/desktop-aura-fans"
+FANS_SETTINGS="/etc/desktop-aura/fans.settings.py"
+FANS_UNIT="/etc/systemd/system/$FANS_SERVICE"
+
 # ckb-next's build dependencies on Ubuntu 24.04, plus what this script uses;
 # pulseaudio-utils: elecdex runs its pactl and parec for sound; python3-tk,
 # python3-pygments and x11-utils (xwininfo): the codestream screensaver.
@@ -85,6 +115,7 @@ MACHINE_DIR=""
 ELECDEX_SAVED=""
 # Set by the machine's machine.conf; these apply without one.
 IT87=no
+FANS=no
 EXTRA_PACKAGES=()
 
 REPLACE_PROFILE=0
@@ -187,6 +218,8 @@ pick_machine() {
     fi
     [[ "$IT87" == yes || "$IT87" == no ]] ||
         die "machines/$MACHINE/machine.conf: IT87 is \"$IT87\"; it has to be yes or no"
+    [[ "$FANS" == yes || "$FANS" == no ]] ||
+        die "machines/$MACHINE/machine.conf: FANS is \"$FANS\"; it has to be yes or no"
 }
 
 # Install a machine's settings file for one of the scripts, or remove the
@@ -373,6 +406,135 @@ install_it87() {
         note "no Gigabyte sensor names for this board: skipped"
     fi
     rm -rf "$names"
+}
+
+# elecdex's fonts, for the theme: into ~/.local/share/fonts/desktop-aura.
+install_fonts() {
+    step "fonts: Chakra Petch, Saira Condensed, JetBrains Mono"
+    local entry path sum file tmp fetched=0
+    mkdir -p "$FONT_DIR"
+    for entry in "${FONTS[@]}"; do
+        read -r path sum <<<"$entry"
+        file="${path##*/}"
+        file="${file//%5B/[}"
+        file="${file//%5D/]}"
+        [[ "$file" != OFL.txt ]] || file="${path%%/*}-OFL.txt"
+        if [[ -f "$FONT_DIR/$file" ]] && sha256sum "$FONT_DIR/$file" | grep -q "^$sum "; then
+            continue
+        fi
+        tmp="$(mktemp)"
+        fetch "$FONTS_URL/$path" "$tmp"
+        if ! sha256sum "$tmp" | grep -q "^$sum "; then
+            rm -f "$tmp"
+            die "$file didn't match its checksum: not installed"
+        fi
+        install -m 644 "$tmp" "$FONT_DIR/$file"
+        rm -f "$tmp"
+        fetched=1
+    done
+    if ((fetched)); then
+        fc-cache -f "$FONT_DIR" >/dev/null
+        note "installed in $FONT_DIR"
+    else
+        note "in place"
+    fi
+}
+
+# The design system: the machine's theme.settings.py, applied to the desktop
+# (window frames, panel, Qt apps, wallpapers, lock dialog, terminal).
+install_theme() {
+    step "theme: elecdex's look across the desktop"
+    local settings="$MACHINE_DIR/theme.settings.py"
+    if [[ ! -f "$settings" ]]; then
+        note "skipped: machines/$MACHINE has no theme.settings.py (machines/template has one to copy)"
+        return
+    fi
+    python3 -I "$REPO/theme/aura-theme.py" --apply --settings "$settings"
+}
+
+# The login screen, in the same look: a SDDM theme made from the machine's
+# theme settings, in $LOGIN_THEME.
+install_login_theme() {
+    step "login screen (SDDM theme desktop-aura)"
+    local settings="$MACHINE_DIR/theme.settings.py" made
+    if [[ ! -f "$settings" ]]; then
+        note "skipped: machines/$MACHINE has no theme.settings.py"
+        return
+    fi
+    if [[ ! -d /usr/share/sddm/themes ]]; then
+        note "skipped: SDDM isn't installed"
+        return
+    fi
+    made="$(mktemp -d)"
+    python3 -I "$REPO/theme/aura-theme.py" --login "$made/desktop-aura" --settings "$settings" >/dev/null
+    if diff -rq "$made/desktop-aura" "$LOGIN_THEME" >/dev/null 2>&1; then
+        note "up to date"
+    else
+        sudo rm -rf "$LOGIN_THEME"
+        sudo cp -R "$made/desktop-aura" "$LOGIN_THEME"
+        sudo chown -R root:root "$LOGIN_THEME"
+        sudo chmod -R u=rwX,go=rX "$LOGIN_THEME"
+        note "installed $LOGIN_THEME"
+    fi
+    rm -rf "$made"
+    if ! grep -qs '^Current=desktop-aura$' "$LOGIN_CONF"; then
+        printf '[Theme]\nCurrent=desktop-aura\n' | sudo tee "$LOGIN_CONF" >/dev/null
+        note "SDDM uses it from the next login screen ($LOGIN_CONF; delete it for the old one)"
+    fi
+}
+
+# Fan control: the controller, the machine's curves (checked against the
+# hardware first) and the Desktop-Aura-fans service, which runs from boot.
+install_fans() {
+    step "fan control ($FANS_SERVICE)"
+    local settings="$MACHINE_DIR/fans.settings.py" changed=0 pair src dst mode
+    if [[ "$FANS" != yes ]]; then
+        note "skipped: machines/$MACHINE/machine.conf doesn't ask for it (FANS=no)"
+        if [[ -f "$FANS_UNIT" ]]; then
+            note "it is installed, though; to give the fans back to the BIOS for good:"
+            note "sudo systemctl disable --now $FANS_SERVICE"
+        fi
+        return
+    fi
+    if [[ ! -f "$settings" ]]; then
+        note "skipped: machines/$MACHINE has no fans.settings.py"
+        return
+    fi
+    if ! python3 -I "$REPO/fans/aura-fans.py" --settings "$settings" --check; then
+        note "not installed: fix the settings above (the fans stay as they are)"
+        return
+    fi
+    for pair in "$REPO/fans/aura-fans.py|$FANS_BIN|755" "$settings|$FANS_SETTINGS|644" \
+                "$REPO/systemd/$FANS_SERVICE|$FANS_UNIT|644"; do
+        IFS='|' read -r src dst mode <<<"$pair"
+        if ! cmp -s "$src" "$dst"; then
+            sudo install -D -m "$mode" "$src" "$dst"
+            changed=1
+        fi
+    done
+    if ((changed)); then
+        sudo systemctl daemon-reload
+    fi
+    if ! systemctl is-enabled --quiet "$FANS_SERVICE" 2>/dev/null; then
+        sudo systemctl enable "$FANS_SERVICE"
+    fi
+    if ! systemctl is-active --quiet "$FANS_SERVICE"; then
+        sudo systemctl start "$FANS_SERVICE"
+        note "started: the fans follow machines/$MACHINE/fans.settings.py"
+    elif ((changed)); then
+        sudo systemctl restart "$FANS_SERVICE"
+        note "restarted with the new curves"
+    else
+        note "running, curves up to date"
+    fi
+    sleep 3
+    python3 -I "$FANS_BIN" --status 2>&1 | sed 's/^/    /' || true
+    note "Stopping it gives the fans back to the BIOS: sudo systemctl stop $FANS_SERVICE"
+    if [[ ! -f /var/lib/desktop-aura/fans-calibration.json ]]; then
+        note "Not calibrated yet (the controller keeps every fan at its \"min\" or more)."
+        note "To measure how slow each fan can turn, once (about 90 s a fan):"
+        note "  sudo systemctl stop $FANS_SERVICE && sudo $FANS_BIN --calibrate; sudo systemctl start $FANS_SERVICE"
+    fi
 }
 
 # ckb-next keeps its profiles in memory and writes them back as it quits, so it
@@ -712,6 +874,7 @@ main() {
             step "it87 sensor driver"
             note "skipped: machines/$MACHINE/machine.conf doesn't ask for it (IT87=no)"
         fi
+        install_fans
     fi
     install_profile
     install_ckb_profile
@@ -722,15 +885,23 @@ main() {
     start_elecdex
     install_screensaver
     install_monitor
+    install_fonts
+    install_theme
+    if [[ "$mode" == all ]]; then
+        install_login_theme
+    fi
 
     step "Done: machines/$MACHINE"
+    local boot="ckb-next-daemon"
     if [[ -f "$IT87_MODULES_LOAD" ]]; then
-        note "At boot:  ckb-next-daemon, the it87 sensor driver"
+        boot+=", the it87 sensor driver"
     elif [[ "$IT87" == yes ]]; then
-        note "At boot:  ckb-next-daemon (run ./setup.sh without --user for the it87 sensor driver)"
-    else
-        note "At boot:  ckb-next-daemon"
+        boot+=" (run ./setup.sh without --user for the it87 sensor driver)"
     fi
+    if systemctl is-enabled --quiet "$FANS_SERVICE" 2>/dev/null; then
+        boot+=", fan control"
+    fi
+    note "At boot:  $boot"
     note "At login: ckb-next and OpenRGB (tray), elecdex on every monitor,"
     note "          $SERVICE (keyboard meters and case lighting)"
     note "None of them restart on their own: kill one and it stays dead."

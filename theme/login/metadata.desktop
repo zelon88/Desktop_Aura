@@ -1,0 +1,14 @@
+[SddmGreeterTheme]
+Name=Desktop-Aura
+Description=Desktop-Aura's login screen, in elecdex's colors and fonts
+Author=Desktop-Aura
+License=GPL-3.0
+Type=sddm-theme
+Version=1.0
+Website=https://github.com/zelon88/Desktop_Aura
+Screenshot=preview.png
+MainScript=Main.qml
+ConfigFile=theme.conf
+Theme-Id=desktop-aura
+Theme-API=2.0
+QtVersion=5

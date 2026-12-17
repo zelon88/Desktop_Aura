@@ -1,0 +1,18 @@
+[General]
+Description=Desktop-Aura (@THEME_NAME@)
+Opacity=1
+
+[Background]
+Color=@s1_rgb@
+
+[BackgroundIntense]
+Color=@s2_rgb@
+
+[Foreground]
+Color=@accent_rgb@
+
+[ForegroundIntense]
+Color=@strong_rgb@
+Bold=true
+
+@ansi@

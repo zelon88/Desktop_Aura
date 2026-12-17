@@ -10,6 +10,14 @@ SOURCES = [
     "zelon88/HRCloud3",
 ]
 
+# Desktop-Aura's look (theme/, elecdex's TRON palette): code not yet
+# highlighted in the accent's gray-teal, file names dimmer, in JetBrains Mono.
+# Each monitor's STYLE below still colors its finished code.
+BACKGROUND = "#000000"
+RAW_COLOR = "#8a9fa1"
+HEADER_COLOR = "#5a696c"
+FONT_FAMILY = "JetBrains Mono"
+
 # The five monitors, counted from the left as elecdex counts them, as a small
 # software shop working late: two developers type in the middle, a build
 # server and a test runner work on either side of them, and the small 5:4
