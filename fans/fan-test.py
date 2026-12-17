@@ -48,6 +48,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 # Stop the load at these temperatures (°C), well before anything throttles.
 STOP_AT = {"cpu": 90, "gpu": 88, "vrm": 105, "chipset": 90}
+# Hold the load below these: pause it at the first number, go on at the second.
+# Under the panic lines, so every phase runs (a GTX 1660 Ti under this kernel
+# reaches its 87°C panic line in about 80 s).
+HOLD = {"cpu": (86, 82), "gpu": (85, 82)}
 
 PHASES = [
     # (title, seconds, CPU threads (None: all), GPU, what it shows)
@@ -159,9 +163,10 @@ LOOP:
 
 
 def die_with_parent():
-    """Have the kernel stop this process if the one that started it goes away."""
+    """Have the kernel kill this process if the one that started it goes away
+    (SIGKILL: it may be paused, and a paused process doesn't act on SIGTERM)."""
     try:
-        ctypes.CDLL(None).prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
+        ctypes.CDLL(None).prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
     except (OSError, AttributeError):
         pass
 
@@ -206,7 +211,7 @@ def gpu_burn():
 
 CPU_WORKER = """
 import os, signal, ctypes, numpy as np
-ctypes.CDLL(None).prctl(1, signal.SIGTERM)
+ctypes.CDLL(None).prctl(1, signal.SIGKILL)
 os.nice(10)
 a = np.random.default_rng().random((768, 768)); b = a.T.copy(); c = np.empty_like(a)
 while True:
@@ -219,6 +224,8 @@ class Load:
 
     def __init__(self, log, dry=False):
         self.dry = dry
+        self.paused = {"cpu": False, "gpu": False}
+        self.pauses = {"cpu": 0, "gpu": 0}
         self.cpu = []
         self.gpu = None
         self.gpu_error = ""
@@ -229,7 +236,7 @@ class Load:
             return
         env = dict(os.environ, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
         while len(self.cpu) > cpu_threads:
-            self.cpu.pop().terminate()
+            self.cpu.pop().kill()
         while len(self.cpu) < cpu_threads:
             self.cpu.append(subprocess.Popen([sys.executable, "-I", "-c", CPU_WORKER], env=env,
                                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -238,8 +245,33 @@ class Load:
             self.gpu = subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), "--gpu-burn"],
                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=self.log)
         elif not gpu and self.gpu is not None:
-            self.gpu.terminate()
+            self.gpu.kill()
             self.gpu = None
+        if not self.cpu:
+            self.paused["cpu"] = False
+        if self.gpu is None:
+            self.paused["gpu"] = False
+
+    def hold(self, which, temperature):
+        """Pause the CPU or GPU load above HOLD's first number, go on below its
+        second. True when it has just paused."""
+        if temperature is None or which not in HOLD:
+            return False
+        high, low = HOLD[which]
+        processes = self.cpu if which == "cpu" else [self.gpu] if self.gpu else []
+        if not processes:
+            return False
+        if not self.paused[which] and temperature >= high:
+            for process in processes:
+                process.send_signal(signal.SIGSTOP)
+            self.paused[which] = True
+            self.pauses[which] += 1
+            return True
+        if self.paused[which] and temperature <= low:
+            for process in processes:
+                process.send_signal(signal.SIGCONT)
+            self.paused[which] = False
+        return False
 
     def check_gpu(self):
         if self.gpu is not None and self.gpu.poll() is not None:
@@ -250,8 +282,6 @@ class Load:
 
     def stop(self):
         self.set(0, False)
-        for process in self.cpu:
-            process.wait(timeout=5)
 
 
 # ---------------------------------------------------------------------------
@@ -468,6 +498,7 @@ class Show:
         self.duty_history = {f.name: [] for f in self.fans}
         self.events = []
         self.reasons = {}
+        self.pending = {}           # fan: (driver, samples it has held)
         self.panic = ""
         self.samples = []          # (t, phase, {sensor: raw}, {fan: (percent, rpm, reason)})
         self.stopped = ""          # why the load was stopped early
@@ -527,10 +558,19 @@ class Show:
             if reason != old:
                 self.event(f"{name}: {reason}", WARN)
             return
+        # Which sensor drives the fan: reported once it has held for 5 s, so
+        # two sensors asking about the same speed don't flicker.
         driver = reason.split(" ")[0] if reason else ""
-        old_driver = old.split(" ")[0] if old else ""
-        if old and driver and driver != old_driver and ">=" not in old and self.phase_index >= 0:
-            self.event(f"{name} now follows the {driver.upper()} ({reason.split(' ', 1)[1]})", INFO)
+        shown = self.pending.get(name, ("", 0, ""))
+        if driver == shown[0]:
+            self.pending[name] = (driver, shown[1] + 1, shown[2])
+        else:
+            self.pending[name] = (driver, 1, shown[2])
+        driver, held, announced = self.pending[name]
+        if driver and held == 5 and driver != announced:
+            if announced and self.phase_index >= 0:
+                self.event(f"{name} now follows the {driver.upper()} ({reason.split(' ', 1)[1]})", INFO)
+            self.pending[name] = (driver, held, driver)
 
     def write_csv(self, t, raw, fans):
         new = not os.path.exists(self.csv_path)
@@ -704,6 +744,8 @@ class Show:
         line.add(f"  {average:3.0f}% of {len(self.busy)} threads", STRONG)
         if self.mhz:
             line.add(f"  ·  {self.mhz / 1000:.2f} GHz", MUTED)
+        if self.load.paused["cpu"]:
+            line.add("  HELD", WARN)
         line.add("      GPU  ", ACCENT)
         if self.gpu:
             line.add(f"{self.gpu.get('util', 0):3d}%", STRONG)
@@ -713,6 +755,10 @@ class Show:
                 line.add(f"  ·  {self.gpu['mhz']} MHz", MUTED)
             if "fan" in self.gpu:
                 line.add(f"  ·  its own fan {self.gpu['fan']}%", MUTED)
+            if self.load.paused["gpu"]:
+                line.add(f"  ·  LOAD HELD at {HOLD['gpu'][0]}°C", WARN)
+            elif self.load.pauses["gpu"]:
+                line.add(f"  ·  held {self.load.pauses['gpu']}× so far", MUTED)
         else:
             line.add("no NVML", MUTED)
         lines.append(line)
@@ -792,6 +838,12 @@ def run(args):
                     show.event(f"the fan service is running ({show.settings_path})", OK)
                     show.next_phase(now)
                 elif 0 <= show.phase_index < len(show.phases):
+                    for which in ("cpu", "gpu"):
+                        sensor = show.sensors.get(which)
+                        if show.load.hold(which, sensor.raw if sensor else None) and show.load.pauses[which] == 1:
+                            high, low = HOLD[which]
+                            show.event(f"{which.upper()} at {high}°C: pausing its load until {low}°C, to stay under "
+                                       f"the {show.af.PANIC.get(which, '?')}°C panic line", WARN)
                     problem = show.load.check_gpu()
                     if problem:
                         show.event(problem + " (see the .log next to the CSV)", WARN)
