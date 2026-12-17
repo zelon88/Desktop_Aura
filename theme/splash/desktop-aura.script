@@ -25,11 +25,25 @@ logo = Sprite(images[0]);
 logo.SetZ(10);
 shown = 0;
 
-# In the middle of every monitor: Plymouth centers its monitors on each other.
+# The middle of every monitor. Plymouth centers its monitors on each other, so
+# that's the middle of the first one. Not Window.GetX() + Window.GetWidth() / 2:
+# since Plymouth 24 that's the smallest monitor's offset plus half the widest's
+# width, off by half the difference. With the simpledrm screen at 1024x768 and
+# the GTX 670's 1920x1080, the logo jumped 448 px right as the 670 came up.
+fun middle_x() {
+    return Window.GetX(0) + Window.GetWidth(0) / 2;
+}
+
+fun middle_y() {
+    return Window.GetY(0) + Window.GetHeight(0) / 2;
+}
+
 # Again on every refresh, as monitors come and go while the drivers load.
 fun place() {
-    logo.SetX(Window.GetX() + Window.GetWidth() / 2 - size / 2);
-    logo.SetY(Window.GetY() + Window.GetHeight() / 2 - size / 2);
+    if (Window.GetWidth(0)) {
+        logo.SetX(middle_x() - size / 2);
+        logo.SetY(middle_y() - size / 2);
+    }
 }
 place();
 
@@ -81,8 +95,8 @@ text_sprite.SetZ(20);
 fun show_text(text) {
     image = Image.Text(text, @accent@, 1, "Sans 13");
     text_sprite.SetImage(image);
-    text_sprite.SetX(Window.GetX() + Window.GetWidth() / 2 - image.GetWidth() / 2);
-    text_sprite.SetY(Window.GetY() + Window.GetHeight() / 2 + size / 2 + 32);
+    text_sprite.SetX(middle_x() - image.GetWidth() / 2);
+    text_sprite.SetY(middle_y() + size / 2 + 32);
     text_sprite.SetOpacity(1);
 }
 
