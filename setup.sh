@@ -8,6 +8,9 @@
 # machine (its lights, sensors, monitors and saved profiles) is in its folder,
 # machines/<name>, named after the computer unless --machine says otherwise. A
 # new machine's folder starts as a copy of machines/template.
+# Each part (the keyboard and case lights, elecdex, the screensaver, fan
+# control, the look, the login screen, the it87 driver) is switched on or off
+# in the machine's machine.conf; the aura command switches them and runs this.
 # Safe to rerun: finished steps are skipped, and sudo is only used when a
 # system-wide change is actually needed. See README.md.
 set -euo pipefail
@@ -113,11 +116,32 @@ MACHINE_ARG=""
 MACHINE=""
 MACHINE_DIR=""
 ELECDEX_SAVED=""
-# Set by the machine's machine.conf; these apply without one.
-IT87=no
-FANS=no
+# The parts of Desktop-Aura, each switched on or off in the machine's
+# machine.conf (aura on/off PART changes the switch and the part with it).
+PARTS=(it87 fans lights elecdex screensaver look login)
+# Set by the machine's machine.conf; these apply without one. (The switches
+# are read as ${!switch}, which shellcheck can't follow.)
+# shellcheck disable=SC2034
+{
+    IT87=no
+    FANS=no
+    LIGHTS=yes
+    ELECDEX=yes
+    SCREENSAVER=yes
+    LOOK=yes
+    LOGIN=yes
+}
 EXTRA_PACKAGES=()
 
+# The aura command (a link to ./aura) and its entry in the applications menu.
+AURA_BIN="$HOME/.local/bin/aura"
+AURA_ENTRY="$HOME/.local/share/applications/desktop-aura.desktop"
+AURA_ICON="$HOME/.local/share/icons/hicolor/scalable/apps/desktop-aura.svg"
+# What aura keeps between runs: xscreensaver's mode before `aura off screensaver`.
+AURA_STATE="$HOME/.local/state/desktop-aura"
+
+MODE=all
+ONLY=""
 REPLACE_PROFILE=0
 
 usage() {
@@ -140,6 +164,9 @@ Usage: ./setup.sh [option]...
                    new), and keep using it. Without this: the folder named
                    last time, or else the one named after this computer
                    ($(hostname_short)).
+  --only PART      install or update one part, if machine.conf has it on:
+                   ${PARTS[*]}
+                   (aura on PART switches it on and runs this)
   -h, --help       show this help
 EOF
 }
@@ -216,10 +243,12 @@ pick_machine() {
         # shellcheck source=/dev/null
         source "$MACHINE_DIR/machine.conf"
     fi
-    [[ "$IT87" == yes || "$IT87" == no ]] ||
-        die "machines/$MACHINE/machine.conf: IT87 is \"$IT87\"; it has to be yes or no"
-    [[ "$FANS" == yes || "$FANS" == no ]] ||
-        die "machines/$MACHINE/machine.conf: FANS is \"$FANS\"; it has to be yes or no"
+    local part switch
+    for part in "${PARTS[@]}"; do
+        switch="${part^^}"
+        [[ "${!switch}" == yes || "${!switch}" == no ]] ||
+            die "machines/$MACHINE/machine.conf: $switch is \"${!switch}\"; it has to be yes or no"
+    done
 }
 
 # Install a machine's settings file for one of the scripts, or remove the
@@ -488,14 +517,6 @@ install_login_theme() {
 install_fans() {
     step "fan control ($FANS_SERVICE)"
     local settings="$MACHINE_DIR/fans.settings.py" changed=0 pair src dst mode
-    if [[ "$FANS" != yes ]]; then
-        note "skipped: machines/$MACHINE/machine.conf doesn't ask for it (FANS=no)"
-        if [[ -f "$FANS_UNIT" ]]; then
-            note "it is installed, though; to give the fans back to the BIOS for good:"
-            note "sudo systemctl disable --now $FANS_SERVICE"
-        fi
-        return
-    fi
     if [[ ! -f "$settings" ]]; then
         note "skipped: machines/$MACHINE has no fans.settings.py"
         return
@@ -674,8 +695,8 @@ install_monitor() {
     fi
 }
 
-install_autostart() {
-    step "Login autostart: ckb-next and OpenRGB (once the tray is up), elecdex on every monitor"
+install_lights_autostart() {
+    step "Login autostart: ckb-next and OpenRGB, once the tray is up"
     mkdir -p "$CONFIG/autostart"
     # ckb-next owns its autostart file and replaces it whenever its start differs
     # from the copy built into ckb-next, so the tray line is only ever appended.
@@ -706,6 +727,11 @@ install_autostart() {
         install -m 644 "$REPO/autostart/desktop-aura-openrgb.desktop" "$OPENRGB_AUTOSTART"
         note "OpenRGB: starts in the tray at login, with its SDK server on"
     fi
+}
+
+install_elecdex_autostart() {
+    step "Login autostart: elecdex on every monitor"
+    mkdir -p "$CONFIG/autostart"
     install_elecdex_launcher
     # The autostart entry needs the launcher's full path, so @HOME@ is filled in.
     local entry
@@ -752,6 +778,7 @@ install_screensaver() {
         note "(xscreensaver-settings), then run ./setup.sh --user again"
         return
     fi
+    restore_screensaver_mode
     if grep -qF "$CODESTREAM" "$XSCREENSAVER_CONF"; then
         note "xscreensaver lists it already, as Codestream"
         return
@@ -774,6 +801,37 @@ install_screensaver() {
     mv "$XSCREENSAVER_CONF.new" "$XSCREENSAVER_CONF"
     note "added to xscreensaver as Codestream: to use it, open xscreensaver-settings,"
     note "set Mode to \"Only One Screen Saver\" and pick Codestream"
+}
+
+# `aura off screensaver` sets xscreensaver to blank the screen and keeps the
+# mode and screensaver it had in $AURA_STATE/xscreensaver-mode; this puts them
+# back. (xscreensaver rereads its file when it changes.)
+restore_screensaver_mode() {
+    local saved="$AURA_STATE/xscreensaver-mode" mode selected
+    [[ -f "$saved" ]] || return 0
+    read -r mode selected < "$saved"
+    if [[ "$mode" =~ ^[a-z]+$ && "$selected" =~ ^-?[0-9]+$ ]] && grep -q '^mode:' "$XSCREENSAVER_CONF"; then
+        backup "$XSCREENSAVER_CONF"
+        sed -i -e "s/^mode:.*/mode:\t\t$mode/" -e "s/^selected:.*/selected:\t$selected/" "$XSCREENSAVER_CONF"
+        note "xscreensaver: back to mode \"$mode\", as before aura off screensaver"
+    fi
+    rm -f "$saved"
+}
+
+# aura: the command (a link to this repo's ./aura, so it is always current)
+# and its entry in the applications menu, which opens it in a terminal.
+install_app() {
+    step "aura: Desktop-Aura's switchboard (the aura command and the menu entry)"
+    mkdir -p "$(dirname "$AURA_BIN")"
+    ln -sfn "$REPO/aura" "$AURA_BIN"
+    install -D -m 644 "$REPO/app/desktop-aura.svg" "$AURA_ICON"
+    local entry
+    entry="$(<"$REPO/app/desktop-aura.desktop")"
+    mkdir -p "$(dirname "$AURA_ENTRY")"
+    printf '%s\n' "${entry//@REPO@/"$REPO"}" > "$AURA_ENTRY"
+    chmod 644 "$AURA_ENTRY"
+    note "aura status · aura on/off PART · aura config PART · aura fans watch/test · aura help"
+    note "or Desktop-Aura in the applications menu (System Tools)"
 }
 
 start_ckb_next() {
@@ -833,28 +891,102 @@ save_profile() {
     note "Commit machines/$MACHINE to keep them."
 }
 
+# Each part's steps. In --user mode, the ones that need sudo to install are
+# left out (run ./setup.sh without --user for them).
+part_it87() {
+    if [[ "$MODE" == all ]]; then
+        install_it87
+    else
+        step "it87 sensor driver"
+        note "needs sudo: run ./setup.sh without --user (or aura on it87)"
+    fi
+}
+part_fans() {
+    if [[ "$MODE" == all ]]; then
+        install_fans
+    else
+        step "fan control ($FANS_SERVICE)"
+        note "needs sudo: run ./setup.sh without --user (or aura on fans)"
+    fi
+}
+part_lights() {
+    if [[ "$MODE" == all ]]; then
+        install_ckb_next
+        setup_daemon
+        install_openrgb
+    fi
+    install_profile
+    install_ckb_profile
+    install_openrgb_config
+    install_lights_autostart
+    start_ckb_next
+    start_openrgb
+    install_monitor
+}
+part_elecdex() {
+    if [[ "$MODE" == all ]]; then
+        install_elecdex
+    fi
+    install_elecdex_autostart
+    start_elecdex
+}
+part_screensaver() { install_screensaver; }
+part_look() {
+    install_fonts
+    install_theme
+}
+part_login() {
+    if [[ "$MODE" == all ]]; then
+        install_fonts
+        install_login_theme
+    else
+        step "login screen (SDDM theme desktop-aura)"
+        note "needs sudo: run ./setup.sh without --user (or aura on login)"
+    fi
+}
+
+# A part's steps if machine.conf has it on.
+run_part() {
+    local part="$1" switch="${1^^}"
+    if [[ "${!switch}" == yes ]]; then
+        "part_$part"
+    else
+        step "$part: off"
+        note "$switch=no in machines/$MACHINE/machine.conf: aura on $part turns it on"
+        note "(if it is still on from before, aura off $part turns it off)"
+    fi
+}
+
 main() {
-    local mode=all
     while (($#)); do
         case "$1" in
-            --user) mode=user ;;
+            --user) MODE=user ;;
             --profile) REPLACE_PROFILE=1 ;;
-            --save-profile) mode=save ;;
+            --save-profile) MODE=save ;;
             --machine)
                 (($# > 1)) || { usage >&2; return 2; }
                 MACHINE_ARG="$2"
                 shift
                 ;;
             --machine=*) MACHINE_ARG="${1#--machine=}" ;;
+            --only)
+                (($# > 1)) || { usage >&2; return 2; }
+                ONLY="$2"
+                shift
+                ;;
+            --only=*) ONLY="${1#--only=}" ;;
             -h|--help) usage; return 0 ;;
             *) usage >&2; return 2 ;;
         esac
         shift
     done
     ((EUID != 0)) || die "run this as your own user, not root; it asks for sudo when needed"
+    if [[ -n "$ONLY" ]] && ! printf '%s\n' "${PARTS[@]}" | grep -qxF -- "$ONLY"; then
+        die "--only: no part named \"$ONLY\" (the parts: ${PARTS[*]})"
+    fi
 
     pick_machine
-    if [[ "$mode" == save ]]; then
+    if [[ "$MODE" == save ]]; then
         save_profile
         return
     fi
@@ -862,54 +994,23 @@ main() {
         die "quit OpenRGB first (tray icon > Quit): --profile replaces its settings files"
     fi
 
-    if [[ "$mode" == all ]]; then
+    if [[ -n "$ONLY" ]]; then
+        run_part "$ONLY"
+        install_app
+        return
+    fi
+    if [[ "$MODE" == all ]]; then
         install_packages
-        install_ckb_next
-        setup_daemon
-        install_elecdex
-        install_openrgb
-        if [[ "$IT87" == yes ]]; then
-            install_it87
-        else
-            step "it87 sensor driver"
-            note "skipped: machines/$MACHINE/machine.conf doesn't ask for it (IT87=no)"
-        fi
-        install_fans
     fi
-    install_profile
-    install_ckb_profile
-    install_openrgb_config
-    install_autostart
-    start_ckb_next
-    start_openrgb
-    start_elecdex
-    install_screensaver
-    install_monitor
-    install_fonts
-    install_theme
-    if [[ "$mode" == all ]]; then
-        install_login_theme
-    fi
+    local part
+    for part in "${PARTS[@]}"; do
+        run_part "$part"
+    done
+    install_app
 
     step "Done: machines/$MACHINE"
-    local boot="ckb-next-daemon"
-    if [[ -f "$IT87_MODULES_LOAD" ]]; then
-        boot+=", the it87 sensor driver"
-    elif [[ "$IT87" == yes ]]; then
-        boot+=" (run ./setup.sh without --user for the it87 sensor driver)"
-    fi
-    if systemctl is-enabled --quiet "$FANS_SERVICE" 2>/dev/null; then
-        boot+=", fan control"
-    fi
-    note "At boot:  $boot"
-    note "At login: ckb-next and OpenRGB (tray), elecdex on every monitor,"
-    note "          $SERVICE (keyboard meters and case lighting)"
+    python3 -I "$REPO/aura" status || true
     note "None of them restart on their own: kill one and it stays dead."
-    if [[ -f "$XSCREENSAVER_CONF" ]] && grep -qF "$CODESTREAM" "$XSCREENSAVER_CONF"; then
-        note "Screensaver: Codestream, in xscreensaver's list"
-    else
-        note "Screensaver: $CODESTREAM (not in xscreensaver's list: see above)"
-    fi
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

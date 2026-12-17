@@ -7,7 +7,7 @@ saved from it. A fork keeps its own machines here, next to the others.
 
 | In a machine's folder | What it is | How it is used |
 |---|---|---|
-| `machine.conf` | what `setup.sh` installs on this machine besides the rest: the it87 sensor driver (`IT87=yes`), fan control (`FANS=yes`), and any more apt packages (`EXTRA_PACKAGES`) | read by `setup.sh` |
+| `machine.conf` | the machine's switchboard: each part of Desktop-Aura on or off (`LIGHTS`, `ELECDEX`, `SCREENSAVER`, `FANS`, `LOOK`, `LOGIN`, `IT87`), any more apt packages (`EXTRA_PACKAGES`), and a command the fan test's GPU load runs under (`GPU_WRAPPER`) | read by `setup.sh` and `aura`; `aura on`/`off PART` changes it |
 | `ckb-monitor.settings.py` | the case lights (`RGB_LAYOUT`), temperature scales (`TEMP_SCALE`), sensors picked by hand (`SENSOR_OVERRIDES`), and any other `ckb-monitor.py` constant | installed as `~/.config/ckb-monitor.settings.py` |
 | `elecdex-monitors.settings.py` | which monitor opens which elecdex profile (`SCREENS`), and any other `elecdex-monitors.py` constant | installed as `~/.config/elecdex-monitors.settings.py` |
 | `codestream.settings.py` | what the codestream screensaver shows (`SOURCES`), its colors (`STYLE`) and pace, and any other `codestream.py` constant | installed as `~/.config/codestream.settings.py` |
@@ -51,7 +51,9 @@ the top of the repo, which isn't committed, so each clone keeps its own.
    lights OpenRGB has, `--temps` the sensors, and
    `~/.config/elecdex-monitors.py --list` the monitors, and
    `~/.config/codestream.py --list` what the screensaver would show. `PuterVIIII/` is a
-   filled-in example. Run `./setup.sh --user` after each change.
+   filled-in example. `aura config PART` edits one part's settings and
+   applies them; `aura off PART` switches off a part this machine doesn't
+   have (no Corsair keyboard: `aura off lights`).
 3. Once ckb-next, OpenRGB and elecdex look right, `./setup.sh --save-profile`
    copies their profiles into the folder.
 4. Commit the folder.

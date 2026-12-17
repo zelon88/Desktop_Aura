@@ -1,0 +1,687 @@
+#!/usr/bin/env python3
+"""
+aura: Desktop-Aura's switchboard.
+
+Every part of Desktop-Aura in one place: which parts are on, switching them on
+and off, editing their settings, and the fans. The switches are in the
+machine's machines/<name>/machine.conf, which setup.sh follows.
+
+Usage
+  aura                       the menu (in a terminal; elsewhere, the status)
+  aura status                every part: its switch, and whether it is on now
+  aura on PART               switch a part on, and install or update it
+                             (setup.sh --only PART; may ask for sudo)
+  aura off PART              switch a part off, and undo it
+  aura config PART           edit a part's settings in machines/<name>, check
+                             them, and apply them (PART "machine": the switches)
+  aura log PART              follow a part's log (lights, fans)
+  aura fans watch            the fan monitor
+  aura fans test [--quick] [--no-gpu]
+                             the fan stress test (about 11 minutes, or 3)
+  aura fans status           each fan: its speed, RPM, and what the curves ask
+  aura fans calibrate        measure how slow each fan can turn (sudo)
+  aura theme apply|restore|palette|patterns
+  aura setup [OPTION ...]    run setup.sh (aura setup --help)
+  aura help                  this
+
+Parts: lights, elecdex, screensaver, fans, look, login, it87.
+"""
+
+import hashlib
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+
+REPO = os.path.dirname(os.path.realpath(__file__))
+HOME = os.path.expanduser("~")
+CONFIG = os.path.join(HOME, ".config")
+STATE = os.path.join(HOME, ".local", "state", "desktop-aura")
+
+# The parts, in the order the menu shows them: (name, switch, title, what it is,
+# its settings files in the machine's folder). setup.sh has the same switches,
+# with the same defaults (machine.conf may leave any out).
+PARTS = [
+    ("lights", "LIGHTS", "Lights", "the keyboard meters and case lighting (ckb-monitor)",
+     ["ckb-monitor.settings.py"]),
+    ("elecdex", "ELECDEX", "elecdex", "elecdex on every monitor at login",
+     ["elecdex-monitors.settings.py"]),
+    ("screensaver", "SCREENSAVER", "Screensaver", "the codestream screensaver, in xscreensaver",
+     ["codestream.settings.py"]),
+    ("fans", "FANS", "Fans", "fan control: the Desktop-Aura-fans service",
+     ["fans.settings.py"]),
+    ("look", "LOOK", "Look", "elecdex's TRON look across the desktop",
+     ["theme.settings.py"]),
+    ("login", "LOGIN", "Login screen", "the login screen in the same look",
+     ["theme.settings.py"]),
+    ("it87", "IT87", "it87 driver", "the sensor driver for ITE chips (Gigabyte boards)",
+     []),
+]
+PART = {p[0]: p for p in PARTS}
+DEFAULTS = {"IT87": "no", "FANS": "no", "LIGHTS": "yes", "ELECDEX": "yes",
+            "SCREENSAVER": "yes", "LOOK": "yes", "LOGIN": "yes"}
+
+LIGHTS_SERVICE = "Desktop-Aura.service"
+FANS_SERVICE = "Desktop-Aura-fans.service"
+FANS_BIN = "/usr/local/libexec/desktop-aura-fans"
+FANS_STATUS = "/run/desktop-aura-fans/status.json"
+ELECDEX_AUTOSTART = os.path.join(CONFIG, "autostart", "elecdex.desktop")
+XSCREENSAVER = os.path.join(HOME, ".xscreensaver")
+SAVED_MODE = os.path.join(STATE, "xscreensaver-mode")
+THEME_BACKUP = os.path.join(STATE, "theme-backup")
+LOGIN_CONF = "/etc/sddm.conf.d/30-desktop-aura.conf"
+
+# elecdex's TRON palette, as in the fan test
+ACCENT, STRONG, MUTED, DIM, LINE = (174, 202, 203), (211, 226, 227), (90, 105, 108), (64, 76, 80), (38, 44, 46)
+DANGER, WARN, OK, INFO = (235, 71, 71), (239, 193, 57), (59, 206, 84), (95, 163, 242)
+COLOR = sys.stdout.isatty() and os.environ.get("NO_COLOR") is None
+
+
+def paint(text, color=None, bold=False):
+    if not COLOR or color is None:
+        return text
+    return f"\033[{'1;' if bold else ''}38;2;{color[0]};{color[1]};{color[2]}m{text}\033[0m"
+
+
+def say(text="", color=None):
+    print(paint(text, color))
+
+
+def fail(text):
+    print(paint(f"aura: {text}", DANGER), file=sys.stderr)
+    sys.exit(1)
+
+
+def ask(question, default=True):
+    """Yes or no, in a terminal; the default elsewhere."""
+    if not sys.stdin.isatty():
+        return default
+    try:
+        answer = input(paint(f"  {question} {'[Y/n]' if default else '[y/N]'} ", ACCENT)).strip().lower()
+    except EOFError:
+        return default
+    return default if not answer else answer.startswith("y")
+
+
+def run(command, quiet=False, **kwargs):
+    """Run a command; its exit status (127: not found)."""
+    try:
+        if quiet:
+            kwargs.setdefault("stdout", subprocess.DEVNULL)
+            kwargs.setdefault("stderr", subprocess.DEVNULL)
+        return subprocess.run(command, **kwargs).returncode
+    except FileNotFoundError:
+        return 127
+
+
+def output(command):
+    try:
+        return subprocess.run(command, capture_output=True, text=True).stdout.strip()
+    except FileNotFoundError:
+        return ""
+
+
+# ---------------------------------------------------------------------------
+# The machine and its switches
+
+def machine_name():
+    try:
+        with open(os.path.join(REPO, ".machine")) as f:
+            name = f.read().strip()
+        if name:
+            return name
+    except OSError:
+        pass
+    return socket.gethostname().split(".")[0]
+
+
+def machine_dir():
+    return os.path.join(REPO, "machines", machine_name())
+
+
+def conf_path():
+    return os.path.join(machine_dir(), "machine.conf")
+
+
+READER = r'''
+IT87=no; FANS=no; LIGHTS=yes; ELECDEX=yes; SCREENSAVER=yes; LOOK=yes; LOGIN=yes
+GPU_WRAPPER=()
+if [[ -f "$1" ]]; then source "$1" >/dev/null; fi
+for v in IT87 FANS LIGHTS ELECDEX SCREENSAVER LOOK LOGIN; do printf '%s=%s\0' "$v" "${!v}"; done
+printf 'GPU_WRAPPER\0'
+printf '%s\0' "${GPU_WRAPPER[@]}"
+'''
+
+
+def read_conf():
+    """The switches ({"FANS": "yes", ...}) and GPU_WRAPPER (a list), read the
+    way setup.sh reads them: machine.conf is bash."""
+    result = subprocess.run(["bash", "-c", READER, "aura", conf_path()], capture_output=True)
+    if result.returncode != 0:
+        fail(f"{conf_path()} doesn't run: {result.stderr.decode(errors='replace').strip()}")
+    fields = result.stdout.decode().split("\0")
+    marker = fields.index("GPU_WRAPPER")
+    switches = dict(field.split("=", 1) for field in fields[:marker])
+    wrapper = [word for word in fields[marker + 1:] if word]
+    return switches, wrapper
+
+
+def set_switch(part, value):
+    """Change a part's switch in machine.conf, keeping everything else."""
+    name, switch, title = PART[part][:3]
+    path = conf_path()
+    if not os.path.isdir(machine_dir()):
+        fail(f"no machines/{machine_name()} yet: run ./setup.sh once (aura setup)")
+    text = open(path).read() if os.path.exists(path) else ""
+    pattern = re.compile(rf"^{switch}=.*$", re.M)
+    if pattern.search(text):
+        text = pattern.sub(f"{switch}={value}", text, count=1)
+    else:
+        text = text.rstrip("\n") + f"\n\n# {title}: {PART[part][3]}. yes or no.\n{switch}={value}\n"
+    with open(path + ".new", "w") as f:
+        f.write(text)
+    os.replace(path + ".new", path)
+    say(f"  machines/{machine_name()}/machine.conf: {switch}={value}", MUTED)
+
+
+# ---------------------------------------------------------------------------
+# What is on now
+
+def service(unit, user=False):
+    """(active, enabled) of a systemd unit."""
+    base = ["systemctl"] + (["--user"] if user else [])
+    active = run(base + ["is-active", "--quiet", unit], quiet=True) == 0
+    enabled = run(base + ["is-enabled", "--quiet", unit], quiet=True) == 0
+    return active, enabled
+
+
+def running(name):
+    return run(["pgrep", "-u", str(os.getuid()), "-x", name], quiet=True) == 0
+
+
+def screensaver_state():
+    """(mode, selected program's name, Codestream listed, timeout) from ~/.xscreensaver."""
+    try:
+        text = open(XSCREENSAVER).read()
+    except OSError:
+        return None
+    def value(key):
+        match = re.search(rf"^{key}:\s*(.*)$", text, re.M)
+        return match.group(1).strip() if match else ""
+    names, lines = [], text.split("\n")
+    starts = [i for i, line in enumerate(lines) if line.startswith("programs:")]
+    if starts:
+        block = []
+        for line in lines[starts[0]:]:
+            block.append(line)
+            if not line.endswith("\\"):
+                break
+        for entry in re.split(r"\\n\\\n", "\n".join(block)[len("programs:"):]):
+            entry = entry.strip(" \t\\\n")
+            if entry:
+                match = re.match(r'-?\s*(?:[A-Za-z]+:\s*)?(?:"([^"]*)")?\s*(\S*)', entry)
+                names.append(match.group(1) or os.path.basename(match.group(2)))
+    selected = value("selected")
+    name = names[int(selected)] if selected.lstrip("-").isdigit() and 0 <= int(selected) < len(names) else ""
+    return value("mode"), name, "Codestream" in names, value("timeout")
+
+
+def elecdex_windows():
+    listing = output(["wmctrl", "-lx"])
+    if listing:
+        return sum(1 for line in listing.splitlines() if "elecdex.elecdex" in line)
+    return None
+
+
+def fan_status():
+    try:
+        import json
+        with open(FANS_STATUS) as f:
+            status = json.load(f)
+        return status if time.time() - status.get("time", 0) <= 10 else None
+    except (OSError, ValueError):
+        return None
+
+
+def part_state(part):
+    """(on now: True, False or None if it can't tell, what it is doing)."""
+    if part == "lights":
+        active, enabled = service(LIGHTS_SERVICE, user=True)
+        apps = [label for label, process in (("ckb-next", "ckb-next"), ("OpenRGB", "openrgb")) if running(process)]
+        if active:
+            return True, "meters running" + (f" · {' and '.join(apps)} up" if apps else " · ckb-next isn't running")
+        return False, f"{LIGHTS_SERVICE} {'stopped' if enabled else 'off'}"
+    if part == "elecdex":
+        at_login = os.path.exists(ELECDEX_AUTOSTART)
+        windows = elecdex_windows()
+        count = "" if windows is None else f"{windows} window{'s' * (windows != 1)} open · "
+        return at_login, count + ("opens at login" if at_login else "doesn't open at login")
+    if part == "screensaver":
+        state = screensaver_state()
+        if state is None:
+            return None, "no ~/.xscreensaver (open xscreensaver-settings once)"
+        mode, name, listed, timeout = state
+        minutes = ""
+        match = re.match(r"(\d+):(\d+):(\d+)", timeout)
+        if match:
+            minutes = f" after {int(match.group(1)) * 60 + int(match.group(2))} min"
+        if mode == "one":
+            return name == "Codestream", f"{name or 'one screensaver'}{minutes}"
+        if mode in ("random", "random-same"):
+            return listed, f"random{minutes}" + (", Codestream among them" if listed else "")
+        return False, {"blank": "blanks the screen", "off": "off"}.get(mode, mode) + minutes
+    if part == "fans":
+        active, enabled = service(FANS_SERVICE)
+        if not active:
+            return False, "the BIOS sets the fans" + (" (the service is stopped)" if enabled else "")
+        status = fan_status() or {}
+        sensors = status.get("sensors", {})
+        temps = "  ".join(f"{name} {value:.0f}°" for name, value in sensors.items()
+                          if name in ("cpu", "gpu") and value is not None)
+        return True, f"{len(status.get('fans', {}))} fans" + (f" · {temps}" if temps else "")
+    if part == "look":
+        on = os.path.isdir(THEME_BACKUP)
+        return on, "applied" if on else "the desktop's own look"
+    if part == "login":
+        try:
+            on = "Current=desktop-aura" in open(LOGIN_CONF).read()
+        except OSError:
+            on = False
+        return on, "SDDM theme desktop-aura" if on else "SDDM's own theme"
+    if part == "it87":
+        on = os.path.isdir("/sys/module/it87")
+        return on, "loaded" if on else "not loaded"
+    return None, ""
+
+
+def status():
+    switches, _ = read_conf()
+    say()
+    say(paint(" ⬡ ", ACCENT) + paint("DESKTOP-AURA", STRONG, bold=True) + paint("  ·  ", DIM)
+        + paint(f"machines/{machine_name()}", ACCENT))
+    say()
+    rows = []
+    for k, (part, switch, title, _what, _files) in enumerate(PARTS, 1):
+        wanted = switches.get(switch) == "yes"
+        on, detail = part_state(part)
+        rows.append((k, part, title, wanted, on, detail))
+        if on is None or on == wanted:
+            mark, color, hint = ("●", OK, "") if wanted else ("○", MUTED, "")
+        elif wanted:
+            mark, color, hint = ("◐", WARN, f"  (switched on, but isn't: aura on {part})")
+        else:
+            mark, color, hint = ("◐", WARN, f"  (switched off, but still on: aura off {part})")
+        say("  " + paint(mark, color) + "  " + paint(f"{title:<14}", STRONG)
+            + paint(f"{'on' if wanted else 'off':<5}", OK if wanted else MUTED)
+            + paint(detail, ACCENT if wanted else MUTED) + paint(hint, WARN))
+    say()
+    return rows
+
+
+# ---------------------------------------------------------------------------
+# On and off
+
+def setup(*args):
+    return run(["bash", os.path.join(REPO, "setup.sh"), *args], cwd=REPO)
+
+
+def turn_on(part):
+    set_switch(part, "yes")
+    code = setup("--only", part)
+    if code != 0:
+        say(f"  setup.sh stopped (exit {code}): {part} is switched on, but may not be all there yet", WARN)
+    return code
+
+
+def turn_off(part):
+    set_switch(part, "no")
+    switches, _ = read_conf()
+    if part == "lights":
+        run(["systemctl", "--user", "disable", "--now", LIGHTS_SERVICE], quiet=True)
+        say("  the keyboard meters and case lights are off (ckb-next and OpenRGB keep running:"
+            " quit them from the tray if you like)")
+    elif part == "elecdex":
+        if os.path.exists(ELECDEX_AUTOSTART):
+            os.remove(ELECDEX_AUTOSTART)
+        say("  elecdex won't open at login; the windows open now stay open")
+    elif part == "screensaver":
+        screensaver_off()
+    elif part == "fans":
+        say("  stopping the fan service (sudo): the BIOS takes the fans back", ACCENT)
+        if run(["sudo", "systemctl", "disable", "--now", FANS_SERVICE]) == 0:
+            say("  the BIOS has the fans" + (" and the card its fan" if card_fan() else ""))
+    elif part == "look":
+        run(["python3", "-I", os.path.join(REPO, "theme", "aura-theme.py"), "--restore"])
+    elif part == "login":
+        if os.path.exists(LOGIN_CONF):
+            say("  putting back SDDM's own login screen (sudo)", ACCENT)
+            run(["sudo", "rm", "-f", LOGIN_CONF])
+        say("  the next login screen is SDDM's own")
+    elif part == "it87":
+        say("  setup.sh won't install the it87 driver; the installed one stays (it87/dkms-remove.sh removes it)")
+        if switches.get("FANS") == "yes":
+            say("  fan control needs it: leave it installed while FANS=yes", WARN)
+    return 0
+
+
+def card_fan():
+    path = os.path.join(machine_dir(), "fans.settings.py")
+    try:
+        return '"nvidia"' in open(path).read()
+    except OSError:
+        return False
+
+
+def screensaver_off():
+    state = screensaver_state()
+    if state is None:
+        say("  no ~/.xscreensaver: nothing to change")
+        return
+    mode = state[0]
+    if mode in ("blank", "off"):
+        say(f"  xscreensaver already {'blanks the screen' if mode == 'blank' else 'is off'}")
+        return
+    text = open(XSCREENSAVER).read()
+    selected = re.search(r"^selected:\s*(-?\d+)", text, re.M)
+    os.makedirs(STATE, exist_ok=True)
+    with open(SAVED_MODE, "w") as f:
+        f.write(f"{mode} {selected.group(1) if selected else -1}\n")
+    copy = f"{XSCREENSAVER}.before-desktop-aura-{time.strftime('%Y%m%d-%H%M%S')}"
+    shutil.copy2(XSCREENSAVER, copy)
+    text = re.sub(r"^mode:.*$", "mode:\t\tblank", text, count=1, flags=re.M)
+    with open(XSCREENSAVER + ".new", "w") as f:
+        f.write(text)
+    shutil.copymode(XSCREENSAVER, XSCREENSAVER + ".new")
+    os.replace(XSCREENSAVER + ".new", XSCREENSAVER)
+    say(f"  xscreensaver blanks the screen now (it was \"{mode}\"; aura on screensaver puts that back)")
+    say(f"  backed up ~/.xscreensaver to {copy}", MUTED)
+
+
+# ---------------------------------------------------------------------------
+# Settings
+
+def digest(path):
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return None
+
+
+def editor():
+    for candidate in (os.environ.get("VISUAL"), os.environ.get("EDITOR"), "nano", "vi"):
+        if candidate and shutil.which(candidate.split()[0]):
+            return candidate.split()
+    fail("no editor: set EDITOR")
+
+
+def config(part):
+    if part == "machine":
+        files = ["machine.conf"]
+    elif part in PART:
+        files = PART[part][4]
+    else:
+        fail(f"no part named {part} (the parts: {', '.join(PART)}, or machine)")
+    if not files:
+        say(f"  {PART[part][2]} has no settings: aura on/off {part} is all there is")
+        return 0
+    folder = machine_dir()
+    if not os.path.isdir(folder):
+        fail(f"no machines/{machine_name()} yet: run ./setup.sh once (aura setup)")
+    paths = []
+    for name in files:
+        path = os.path.join(folder, name)
+        template = os.path.join(REPO, "machines", "template", name)
+        if not os.path.exists(path) and os.path.exists(template):
+            shutil.copy2(template, path)
+            say(f"  machines/{machine_name()}/{name} is new: a copy of machines/template's", MUTED)
+        paths.append(path)
+    before_switches = read_conf()[0] if part == "machine" else None
+    while True:
+        before = [digest(p) for p in paths]
+        run(editor() + paths)
+        if [digest(p) for p in paths] == before:
+            say("  unchanged")
+            return 0
+        if part != "fans":
+            break
+        # The fan settings are checked against the hardware before they go anywhere.
+        if run(["python3", "-I", os.path.join(REPO, "fans", "aura-fans.py"),
+                "--settings", paths[0], "--check"]) == 0:
+            break
+        if not ask("The fan settings have problems (above). Edit them again?"):
+            say("  not applied: the fans stay as they are")
+            return 1
+    switches, _ = read_conf()
+    if part == "machine":
+        changed = [p for p, switch in ((p[0], p[1]) for p in PARTS)
+                   if switches.get(switch) != before_switches.get(switch)]
+        if not changed:
+            say("  no switch changed (aura setup applies the rest)")
+            return 0
+        for p in changed:
+            on = switches[PART[p][1]] == "yes"
+            if ask(f"{PART[p][2]} is switched {'on' if on else 'off'}: do that now?"):
+                turn_on(p) if on else turn_off(p)
+        return 0
+    targets = [part] + (["login"] if part == "look" and switches.get("LOGIN") == "yes" else [])
+    for target in targets:
+        if switches.get(PART[target][1]) != "yes":
+            say(f"  saved; {PART[target][2]} is switched off (aura on {target} applies it)")
+        elif ask(f"Apply the new settings to {PART[target][2].lower()} now?"):
+            setup("--only", target)
+    say(f"  commit machines/{machine_name()} to keep the change", MUTED)
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Fans, theme, logs
+
+def fans(args):
+    what = args[0] if args else "watch"
+    _, wrapper = read_conf()
+    script = os.path.join(REPO, "fans", "fan-test.py")
+    if what == "watch":
+        return run(wrapper + ["python3", "-I", script, "--watch"] + args[1:])
+    if what == "test":
+        return run(wrapper + ["python3", "-I", script] + args[1:])
+    if what == "status":
+        return run(["python3", "-I", os.path.join(REPO, "fans", "aura-fans.py"), "--status"] + args[1:])
+    if what == "calibrate":
+        say("  Calibrating steps each fan from 100% down to where it stops and back,")
+        say("  about 90 s a fan, with the fan service stopped. It stops early if the CPU passes 75 °C.")
+        if not ask("Calibrate now (sudo)?", default=False):
+            return 0
+        was_running = service(FANS_SERVICE)[0]
+        run(["sudo", "systemctl", "stop", FANS_SERVICE])
+        code = run(["sudo", "python3", "-I", FANS_BIN, "--calibrate"] + args[1:])
+        if was_running:
+            run(["sudo", "systemctl", "start", FANS_SERVICE])
+        return code
+    if what == "log":
+        return log("fans")
+    fail(f"aura fans {what}: watch, test, status, calibrate or log")
+
+
+def theme(args):
+    what = args[0] if args else "apply"
+    settings = os.path.join(machine_dir(), "theme.settings.py")
+    flags = {"apply": ["--apply"], "restore": ["--restore"], "palette": ["--palette"], "patterns": ["--patterns"]}
+    if what not in flags:
+        fail(f"aura theme {what}: apply, restore, palette or patterns")
+    extra = ["--settings", settings] if os.path.exists(settings) and what != "restore" else []
+    return run(["python3", "-I", os.path.join(REPO, "theme", "aura-theme.py")] + flags[what] + extra + args[1:])
+
+
+def log(part):
+    if part == "lights":
+        return run(["journalctl", "--user", "-u", LIGHTS_SERVICE, "-n", "40", "-f"])
+    if part == "fans":
+        return run(["journalctl", "-u", FANS_SERVICE, "-n", "40", "-f"])
+    fail(f"{part} has no log of its own (lights and fans do)")
+
+
+# ---------------------------------------------------------------------------
+# The menu
+
+def clear():
+    if COLOR:
+        sys.stdout.write("\033[H\033[2J\033[3J")
+        sys.stdout.flush()
+
+
+def pause():
+    try:
+        input(paint("\n  Enter: back to the menu ", MUTED))
+    except EOFError:
+        pass
+
+
+def keys(*pairs):
+    return "   ".join(paint(key, STRONG, bold=True) + " " + paint(label, MUTED) for key, label in pairs)
+
+
+def menu():
+    sys.stdout.write("\033]0;Desktop-Aura\007")
+    while True:
+        clear()
+        rows = status()
+        say("  " + keys(("1-7", "a part"), ("w", "fan monitor"), ("t", "fan stress test")))
+        say("  " + keys(("m", "the switches (machine.conf)"), ("s", "run setup"), ("q", "quit")))
+        try:
+            choice = input(paint("\n  › ", ACCENT)).strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            return 0
+        if choice.isdigit() and 1 <= int(choice) <= len(rows):
+            if part_menu(rows[int(choice) - 1][1]) == "exit":
+                return 0
+        elif choice == "w":
+            fans(["watch"])
+        elif choice == "t":
+            stress_test()
+        elif choice == "m":
+            config("machine")
+            pause()
+        elif choice == "s":
+            if ask("Run setup.sh (installs or updates every part that is on; may ask for sudo)?"):
+                setup()
+                pause()
+        elif choice in ("q", "x", "exit", "quit"):
+            return 0
+
+
+def stress_test():
+    """The fan test from the menu: the full one or the quick one."""
+    try:
+        answer = input(paint("  Full test (about 11 minutes) or quick (3)? [f/q, Enter: cancel] ", ACCENT))
+    except EOFError:
+        return
+    answer = answer.strip().lower()
+    if answer in ("f", "q"):
+        fans(["test"] + (["--quick"] if answer == "q" else []))
+        pause()
+
+
+def part_menu(part):
+    _, switch, title, what, files = PART[part]
+    while True:
+        clear()
+        switches, _ = read_conf()
+        wanted = switches.get(switch) == "yes"
+        on, detail = part_state(part)
+        say()
+        say(paint(" ⬡ ", ACCENT) + paint(title.upper(), STRONG, bold=True) + paint("  ·  ", DIM)
+            + paint("switched on" if wanted else "switched off", OK if wanted else MUTED))
+        say(f"  {what}", MUTED)
+        say()
+        say("  now   " + paint(detail, ACCENT if on else MUTED))
+        if files:
+            say("  file  " + paint(", ".join(f"machines/{machine_name()}/{name}" for name in files), MUTED))
+        say()
+        options = [("o", "turn off" if wanted else "turn on")]
+        if files:
+            options.append(("c", "edit its settings"))
+        if part in ("lights", "fans"):
+            options.append(("l", "its log"))
+        if part == "fans":
+            options += [("w", "monitor"), ("t", "stress test"), ("s", "status"), ("k", "calibrate")]
+        if part == "look":
+            options += [("a", "apply again"), ("p", "palette")]
+        say("  " + keys(*options))
+        say("  " + keys(("b", "back"), ("q", "quit")))
+        try:
+            choice = input(paint("\n  › ", ACCENT)).strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            return "exit"
+        say()
+        try:
+            if choice == "o":
+                turn_off(part) if wanted else turn_on(part)
+                pause()
+            elif choice == "c" and files:
+                config(part)
+                pause()
+            elif choice == "l" and part in ("lights", "fans"):
+                log(part)
+            elif part == "fans" and choice == "t":
+                stress_test()
+            elif part == "fans" and choice in ("w", "s", "k"):
+                fans([{"w": "watch", "s": "status", "k": "calibrate"}[choice]])
+                if choice != "w":
+                    pause()
+            elif part == "look" and choice in ("a", "p"):
+                theme(["apply" if choice == "a" else "palette"])
+                pause()
+            elif choice in ("b", ""):
+                return "back"
+            elif choice in ("q", "x", "exit", "quit"):
+                return "exit"
+        except KeyboardInterrupt:
+            say()
+
+
+# ---------------------------------------------------------------------------
+
+def main():
+    if os.geteuid() == 0:
+        fail("run aura as your own user: it asks for sudo when a part needs it")
+    args = sys.argv[1:]
+    command = args[0] if args else ("menu" if sys.stdin.isatty() and sys.stdout.isatty() else "status")
+    rest = args[1:]
+    try:
+        if command in ("help", "-h", "--help"):
+            print(__doc__.strip())
+            return 0
+        if command == "menu":
+            return menu()
+        if command == "status":
+            status()
+            return 0
+        if command in ("on", "off", "log", "config"):
+            if len(rest) != 1:
+                fail(f"aura {command} PART (the parts: {', '.join(PART)}"
+                     + (", or machine)" if command == "config" else ")"))
+            part = rest[0]
+            if command == "config":
+                return config(part)
+            if part not in PART:
+                fail(f"no part named {part} (the parts: {', '.join(PART)})")
+            return {"on": turn_on, "off": turn_off, "log": log}[command](part)
+        if command == "fans":
+            return fans(rest)
+        if command == "theme":
+            return theme(rest)
+        if command == "setup":
+            os.chdir(REPO)
+            os.execvp("bash", ["bash", os.path.join(REPO, "setup.sh")] + rest)
+        fail(f"no command {command} (aura help lists them)")
+    except KeyboardInterrupt:
+        print()
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main() or 0)

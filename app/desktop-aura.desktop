@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Desktop-Aura
+GenericName=Desktop-Aura switchboard
+Comment=Switch Desktop-Aura's parts on and off, edit their settings, watch and test the fans
+Exec=@REPO@/aura menu
+Icon=desktop-aura
+Terminal=true
+Categories=System;Monitor;
+Keywords=fans;lights;keyboard;theme;screensaver;elecdex;

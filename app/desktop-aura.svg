@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- Desktop-Aura's mark (theme/templates/mainmenu.svg) on a dark tile, for
+       the applications menu: elecdex's TRON accent #aecacb on #05080d. -->
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#05080d" stroke="#1d2a2c" stroke-width="1.5"/>
+  <polygon points="32,9 52,20.5 52,43.5 32,55 12,43.5 12,20.5" fill="none" stroke="#aecacb" stroke-width="3"/>
+  <polygon points="32,22 40.7,27 40.7,37 32,42 23.3,37 23.3,27" fill="#aecacb"/>
+</svg>

@@ -20,7 +20,9 @@ sci-fi terminal on every monitor, dresses the whole desktop (login screen,
 windows, panel, wallpapers, lock screen, terminal) in elecdex's colors and
 fonts, and, when you walk away, fills the screens with source code typed out
 like a machine under load. Everything starts at boot or login on Lubuntu /
-Ubuntu 24.04, and one script, `setup.sh`, installs it all on a fresh machine.
+Ubuntu 24.04, one script, `setup.sh`, installs it all on a fresh machine, and
+one command, `aura` (also in the applications menu), switches each part on
+and off, edits its settings, and watches and tests the fans.
 
 The repo has two layers. Everything outside [`machines/`](machines/) is the
 same on every machine. Each machine has a folder there of its own, with its
@@ -39,6 +41,7 @@ is the one this was written on, and a new machine starts from
 | `elecdex` | sci-fi terminal and system monitor, one window per monitor | at login | `~/.config/autostart/elecdex.desktop`, which runs `elecdex-monitors.py` |
 | `codestream.py` | screensaver: types out source code at the pace of a pretend machine load or of a person typing, and highlights each block once it is done | when xscreensaver starts it | *Codestream* in xscreensaver's list |
 | `aura-theme.py` | the look: one palette and three fonts, from elecdex, across the desktop | nothing runs: it writes themes and settings | run by `setup.sh` |
+| `aura` | the switchboard: every part on or off, its settings, the fan monitor and stress test | when you run it | `~/.local/bin/aura`, and *Desktop-Aura* in the applications menu |
 
 **Nothing restarts on its own.** Kill any of them and it stays dead until the
 next boot or login, or until you start it yourself. If OpenRGB isn't running,
@@ -74,13 +77,15 @@ cd Desktop-Aura
 On a new computer it makes `machines/<hostname>` from the template and runs
 on the defaults. Fill in that folder's settings, run `./setup.sh --user`, and
 once everything looks right, `./setup.sh --save-profile` and commit the
-folder. [Install](#install) has every step.
+folder. From then on, `aura` does the day-to-day: `aura status`, `aura off
+lights`, `aura config fans`. [Install](#install) has every step.
 
 **Contents:** [What it needs](#what-it-needs) ·
 [The keyboard](#the-keyboard) · [The case lighting](#the-case-lighting) ·
 [elecdex on every monitor](#elecdex-on-every-monitor) ·
 [The screensaver](#the-screensaver) · [Fan control](#fan-control) ·
-[The look](#the-look) · [Machines](#machines) ·
+[The look](#the-look) · [The switchboard: aura](#the-switchboard-aura) ·
+[Machines](#machines) ·
 [Desktop tools](#desktop-tools) · [Install](#install) ·
 [Day to day](#day-to-day) · [Troubleshooting](#troubleshooting) ·
 [Files](#files) · [Credits](#credits)
@@ -532,6 +537,62 @@ The panel and the desktop restart for a moment to take the change. The first
 `~/.local/state/desktop-aura/theme-backup/`, and `--restore` puts them back.
 `PARTS`, in the settings, leaves parts alone.
 
+## The switchboard: aura
+
+`aura` is Desktop-Aura in one place. `setup.sh` links it into
+`~/.local/bin`, and adds **Desktop-Aura** to the applications menu (System
+Tools), which opens its menu in a terminal. Run alone, it shows the same menu:
+
+```
+ ⬡ DESKTOP-AURA  ·  machines/PuterVIIII
+
+  ●  Lights        on   meters running · ckb-next and OpenRGB up
+  ●  elecdex       on   5 windows open · opens at login
+  ●  Screensaver   on   Codestream after 10 min
+  ●  Fans          on   6 fans · cpu 56°  gpu 57°
+  ●  Look          on   applied
+  ●  Login screen  on   SDDM theme desktop-aura
+  ●  it87 driver   on   loaded
+
+  1-7 a part   w fan monitor   t fan stress test
+  m the switches (machine.conf)   s run setup   q quit
+```
+
+Or give it a command:
+
+```bash
+aura status               # every part: switched on or off, and what it is doing now
+aura off screensaver      # switch a part off, and undo it
+aura on screensaver       # switch it on, and install or update it
+aura config fans          # edit this machine's fan curves, check them, apply them
+aura config machine       # edit the switches themselves, then apply what changed
+aura fans watch           # the fan monitor
+aura fans test --quick    # the fan stress test, in 3 minutes
+aura log fans             # follow a part's log (lights, fans)
+aura theme palette        # elecdex's palette, in color
+aura setup                # run setup.sh (aura setup --help)
+```
+
+| Part | Switch | On | Off |
+|---|---|---|---|
+| `lights` | `LIGHTS` | the keyboard meters and case lighting (`ckb-monitor`), with ckb-next and OpenRGB started at login | the `Desktop-Aura` user service stopped and disabled; ckb-next and OpenRGB keep running |
+| `elecdex` | `ELECDEX` | elecdex on every monitor at login | it no longer opens at login; the windows open now stay |
+| `screensaver` | `SCREENSAVER` | codestream in xscreensaver's list | xscreensaver blanks the screen instead; `on` puts its mode back |
+| `fans` | `FANS` | the `Desktop-Aura-fans` service | the service stopped and disabled: the BIOS has the fans again (sudo) |
+| `look` | `LOOK` | the TRON look on the desktop | `aura-theme.py --restore`: every file it changed, as it was |
+| `login` | `LOGIN` | the login screen theme | SDDM's own theme (sudo) |
+| `it87` | `IT87` | the it87 driver, built by DKMS | `setup.sh` leaves it out; an installed driver stays (`it87/dkms-remove.sh`) |
+
+The switches are lines in the machine's `machine.conf` (`FANS=yes`), so
+they are committed with the rest of its folder, and `./setup.sh` installs
+the parts that are on and skips the rest. `aura on PART` runs `./setup.sh
+--only PART`. The parts that need root (fans, the login screen, it87) ask
+for your password in the terminal. `aura config` opens the machine's
+settings file for the part in `$EDITOR` (nano if unset), copying it from
+`machines/template` first if the machine has none, checks fan settings
+against the hardware before they go anywhere, and offers to apply the
+change.
+
 ## Machines
 
 Each machine's folder, `machines/<name>`, holds what belongs to it alone
@@ -539,7 +600,7 @@ Each machine's folder, `machines/<name>`, holds what belongs to it alone
 
 | File | What it is |
 |---|---|
-| `machine.conf` | what `setup.sh` installs on it besides the rest: the it87 driver (`IT87=yes`), fan control (`FANS=yes`), more apt packages (`EXTRA_PACKAGES`) |
+| `machine.conf` | its switchboard: each part on or off (`LIGHTS`, `ELECDEX`, `SCREENSAVER`, `FANS`, `LOOK`, `LOGIN`, `IT87`), more apt packages (`EXTRA_PACKAGES`), and a command the fan test's GPU load runs under (`GPU_WRAPPER`) |
 | `ckb-monitor.settings.py` | its case lights (`RGB_LAYOUT`), temperature scales and sensors: any `ckb-monitor.py` constant |
 | `elecdex-monitors.settings.py` | which monitor opens which elecdex profile (`SCREENS`) |
 | `codestream.settings.py` | what the screensaver shows (`SOURCES`), its preset, colors and pace, and each monitor's own (`SCREENS`) |
@@ -588,63 +649,73 @@ sudo when it needs it and skips anything already done, so it is safe to rerun.
 In order, it:
 
 1. picks the [machine's folder](#machines), making it from `machines/template`
-   if it is new, and reads its `machine.conf`
+   if it is new, and reads its `machine.conf`, whose
+   [switches](#the-switchboard-aura) say which parts below it installs: a
+   part that is off is skipped
 2. installs with apt: ckb-next's build dependencies, DKMS, lm-sensors,
    pulseaudio-utils (elecdex runs its `pactl` and `parec`), Tk, Pygments and
    `xwininfo` (the screensaver), the [desktop tools](#desktop-tools), and the
    machine's `EXTRA_PACKAGES`
-3. builds and installs [ckb-next](https://github.com/ckb-next/ckb-next) 0.6.2
-   from source, unless that version or newer is already installed
-4. enables `ckb-next-daemon` at boot, with a drop-in
-   (`/etc/systemd/system/ckb-next-daemon.service.d/desktop-aura.conf`) that
-   turns off its automatic restart
-5. downloads and installs elecdex 0.1.13 from its GitHub releases, unless that
-   version or newer is installed
-6. downloads and installs [OpenRGB](https://openrgb.org) 1.1 with its Effects
-   and Hardware Sync plugins, and the hidapi build it needs, from OpenRGB's
-   Codeberg releases (each file checked against a SHA-256 kept in `setup.sh`),
-   unless they are installed
-7. if the machine has `IT87=yes`, builds and installs the [it87 sensor
+3. **it87** (`IT87=yes`): builds and installs the [it87 sensor
    driver](#the-it87-sensor-driver) with DKMS, loads it now and at every boot,
    and installs the board's sensor names
-8. if the machine has `FANS=yes`, installs the [fan control](#fan-control):
-   checks its settings against the hardware, installs it, and enables and
-   starts `Desktop-Aura-fans.service`
-9. installs the ckb-next profile saved in the machine's folder, but only if you
-   don't have one yet
-10. makes your ckb-next profile [Desktop-Aura › Main](#the-ckb-next-profile),
-   cleaning it up the first time. ckb-next is closed for this (it saves your
-   profile as it quits), your profile is backed up next to itself, and ckb-next
-   is started again.
-11. installs OpenRGB's settings and zone layout saved in the machine's folder,
-    but only the files you don't have yet; has OpenRGB make the
-    [Desktop-Aura profile](#openrgb-at-login) if it doesn't exist, and sets
-    OpenRGB to load it when it opens and after sleep. OpenRGB has to be closed
-    for this part: if it is running, `setup.sh` says so and leaves it for the
-    next run.
-12. sets ckb-next and OpenRGB (with its SDK server on) to start at login once
-    the tray is up, and elecdex to open on every monitor at login, with the
-    machine's `SCREENS`; starts ckb-next and OpenRGB now if they aren't
-    running, and opens elecdex on any monitor that doesn't have it
-13. installs the [screensaver](#the-screensaver) and the machine's settings for
-    it to `~/.config/`, and adds it to xscreensaver's list
-14. installs `ckb-monitor.py` and the machine's settings for it to `~/.config/`,
-    and enables `Desktop-Aura.service`
-15. downloads elecdex's three fonts (Chakra Petch, Saira Condensed, JetBrains
-    Mono) from Google Fonts' repository, checked against SHA-256 sums kept in
-    `setup.sh`, into `~/.local/share/fonts/desktop-aura/`
-16. applies [the look](#the-look) from the machine's `theme.settings.py`
-17. installs the matching login screen as the SDDM theme `desktop-aura` and
-    makes it SDDM's theme
+4. **fans** (`FANS=yes`): installs the [fan control](#fan-control): checks its
+   settings against the hardware, installs it, and enables and starts
+   `Desktop-Aura-fans.service`
+5. **lights** (`LIGHTS=yes`):
+   - builds and installs [ckb-next](https://github.com/ckb-next/ckb-next)
+     0.6.2 from source, unless that version or newer is already installed
+   - enables `ckb-next-daemon` at boot, with a drop-in
+     (`/etc/systemd/system/ckb-next-daemon.service.d/desktop-aura.conf`) that
+     turns off its automatic restart
+   - downloads and installs [OpenRGB](https://openrgb.org) 1.1 with its
+     Effects and Hardware Sync plugins, and the hidapi build it needs, from
+     OpenRGB's Codeberg releases (each file checked against a SHA-256 kept in
+     `setup.sh`), unless they are installed
+   - installs the ckb-next profile saved in the machine's folder, but only if
+     you don't have one yet
+   - makes your ckb-next profile [Desktop-Aura › Main](#the-ckb-next-profile),
+     cleaning it up the first time. ckb-next is closed for this (it saves your
+     profile as it quits), your profile is backed up next to itself, and
+     ckb-next is started again.
+   - installs OpenRGB's settings and zone layout saved in the machine's
+     folder, but only the files you don't have yet; has OpenRGB make the
+     [Desktop-Aura profile](#openrgb-at-login) if it doesn't exist, and sets
+     OpenRGB to load it when it opens and after sleep. OpenRGB has to be
+     closed for this part: if it is running, `setup.sh` says so and leaves it
+     for the next run.
+   - sets ckb-next and OpenRGB (with its SDK server on) to start at login once
+     the tray is up, and starts them now if they aren't running
+   - installs `ckb-monitor.py` and the machine's settings for it to
+     `~/.config/`, and enables `Desktop-Aura.service`
+6. **elecdex** (`ELECDEX=yes`): downloads and installs elecdex 0.1.13 from its
+   GitHub releases, unless that version or newer is installed; sets it to open
+   on every monitor at login, with the machine's `SCREENS`; and opens it on
+   any monitor that doesn't have it
+7. **screensaver** (`SCREENSAVER=yes`): installs the
+   [screensaver](#the-screensaver) and the machine's settings for it to
+   `~/.config/`, and adds it to xscreensaver's list
+8. **look** (`LOOK=yes`): downloads elecdex's three fonts (Chakra Petch, Saira
+   Condensed, JetBrains Mono) from Google Fonts' repository, checked against
+   SHA-256 sums kept in `setup.sh`, into `~/.local/share/fonts/desktop-aura/`,
+   and applies [the look](#the-look) from the machine's `theme.settings.py`
+9. **login** (`LOGIN=yes`): installs the matching login screen as the SDDM
+   theme `desktop-aura` and makes it SDDM's theme
+10. links [`aura`](#the-switchboard-aura) into `~/.local/bin`, adds it to the
+    applications menu, and shows `aura status`
 
 | Option | Does |
 |---|---|
-| `--user` | only steps 1 and 9–16, with no sudo. Use it after a `git pull`, or after editing a script or the machine's settings. |
+| `--user` | only the steps that need no sudo: the lights' profiles, autostart and `ckb-monitor`, elecdex's autostart, the screensaver, the look and `aura`. Use it after a `git pull`, or after editing a script or the machine's settings. |
+| `--only PART` | only one part (`it87`, `fans`, `lights`, `elecdex`, `screensaver`, `look`, `login`), if its switch is on, with sudo where it needs it. `aura on PART` and `aura config PART` run this. |
 | `--profile` | replaces your ckb-next profile and OpenRGB settings with the ones saved in the machine's folder (yours are backed up next to them). ckb-next is closed and restarted for it; quit OpenRGB first. |
 | `--save-profile` | copies your current ckb-next profile, OpenRGB settings and each monitor's elecdex settings and layouts into the machine's folder, so you can commit them |
 | `--machine NAME` | uses `machines/NAME` from now on, on this computer; combines with the others |
 
 ## Day to day
+
+`aura` covers most of it: `aura status`, `aura on`/`off PART`, `aura config
+PART`, `aura log PART`, `aura fans watch`. Underneath:
 
 ```bash
 systemctl --user status Desktop-Aura      # is it running?
@@ -672,9 +743,9 @@ systemctl --user disable Desktop-Aura     # don't start at login
   opens only the ones that are closed.
 - **Watch the screensaver:** `~/.config/codestream.py` in a window, or
   `xscreensaver-command -activate` to start xscreensaver now.
-- **See the fans:** `fans/aura-fans.py --status`, from the repo.
-- **Change the look:** edit the machine's `theme.settings.py`, then run
-  `./setup.sh --user`. `theme/aura-theme.py --restore` goes back to the look
+- **See the fans:** `aura fans watch` (live) or `aura fans status`.
+- **Change the look:** `aura config look` (edit the machine's
+  `theme.settings.py` and apply it). `aura off look` goes back to the look
   you had.
 - **Stop autostarting ckb-next, OpenRGB or elecdex:** delete its file in
   `~/.config/autostart/`. For ckb-next you can also untick "Start ckb-next at
@@ -766,7 +837,7 @@ systemctl --user disable Desktop-Aura     # don't start at login
 | `theme/aura-theme.py`, `theme/patterns.py`, `theme/templates/` | not installed: `setup.sh` runs it, and it writes `~/.local/share/themes/Desktop-Aura/` (Openbox), `~/.local/share/lxqt/themes/Desktop-Aura/`, `~/.local/share/qterminal/color-schemes/`, `~/.local/share/desktop-aura/wallpapers/`, and settings in `~/.config/lxqt/`, `~/.config/openbox/`, `~/.config/pcmanfm-qt/`, `~/.config/qterminal.org/`, `~/.Xresources` and `~/.xscreensaver` |
 | `theme/login/` | `/usr/share/sddm/themes/desktop-aura/`, with the palette, a wallpaper and the fonts added; `/etc/sddm.conf.d/30-desktop-aura.conf` makes it SDDM's theme |
 | the fonts | `~/.local/share/fonts/desktop-aura/`, downloaded by `setup.sh` |
-| `machines/<name>/machine.conf` | not installed: `setup.sh` reads it |
+| `machines/<name>/machine.conf` | not installed: `setup.sh` and `aura` read it |
 | `machines/<name>/ckb-monitor.settings.py` | `~/.config/ckb-monitor.settings.py` |
 | `machines/<name>/elecdex-monitors.settings.py` | `~/.config/elecdex-monitors.settings.py` |
 | `machines/<name>/codestream.settings.py` | `~/.config/codestream.settings.py` |
@@ -776,6 +847,10 @@ systemctl --user disable Desktop-Aura     # don't start at login
 | `machines/<name>/openrgb/OpenRGB.json`, `Configuration.json` | `~/.config/OpenRGB/` (only if missing, or with `--profile`) |
 | `machines/<name>/elecdex/profiles/` | not installed: the launcher makes a missing elecdex profile from its saved copy here |
 | `machines/template/` | not installed: a new machine's folder starts as a copy of it |
+| `aura` | `~/.local/bin/aura`, a link to it |
+| `app/desktop-aura.desktop` | `~/.local/share/applications/`, with the repo's path filled in |
+| `app/desktop-aura.svg` | `~/.local/share/icons/hicolor/scalable/apps/` |
+| `fans/fan-test.py` | not installed: `aura fans test` and `aura fans watch` run it from the repo |
 | `docs/` | not installed: the pictures in this README |
 | `LICENSE` | not installed: the GPL-3.0, which covers everything here but `it87/` |
 
