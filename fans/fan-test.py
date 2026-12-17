@@ -617,7 +617,7 @@ class Show:
             self.duty_history[name].append(percent)
             if self.status is not None:
                 self.watch_reason(name, reason)
-        if self.phase_index >= 0:
+        if 0 <= self.phase_index < len(self.phases):  # not once the test is over and the results show
             self.samples.append((now - self.started, self.phases[self.phase_index][0], raw, fans))
             self.write_csv(now - self.started, raw, fans)
 
@@ -877,20 +877,44 @@ class Show:
         for fan in self.fans:
             def values(rows, k):
                 return [r[3][fan.name][k] for r in rows if r[3][fan.name][k] is not None]
+
+            def asked(rows):
+                """What the fan's curves asked for, row by row, from the temperatures then."""
+                out = []
+                for row in rows:
+                    wants = [self.af.curve(points, row[2][name]) for name, points in fan.curves.items()
+                             if row[2].get(name) is not None]
+                    if wants:
+                        out.append(min(fan.maximum, max(fan.minimum, max(wants))))
+                return out
             idle_duty, load_duty = values(idle, 0), values(loaded, 0)
             idle_rpm, load_rpm = values(idle, 1), values(loaded, 1)
             all_duty = values(self.samples, 0)
             low = min(all_duty) if all_duty else 0
             high = max(all_duty) if all_duty else 0
+            idle_ask, load_ask = asked(idle), asked(loaded)
+            # The load only reaches some sensors (the chipset barely warms, and
+            # the GTX 670 gets none of it): a fan whose curves never asked for
+            # more had nothing to follow, so it passes as long as it held.
+            called = bool(idle_ask and load_ask and max(load_ask) >= sum(idle_ask) / len(idle_ask) + 10)
             rose = bool(load_duty and idle_duty and max(load_duty) >= (sum(idle_duty) / len(idle_duty)) + 10)
             followed = bool(load_rpm and idle_rpm and max(load_rpm) > max(idle_rpm) * 1.1)
-            ok = rose and followed
+            ok = (rose and followed) if called else True
             verdicts.append(ok)
-            line = Line().add("  ✔ " if ok else "  ✖ ", OK if ok else DANGER).add(f"{fan.name:<10}", STRONG)
+            mark, color = ("  ✔ ", OK) if ok and called else ("  – ", MUTED) if ok else ("  ✖ ", DANGER)
+            line = Line().add(mark, color).add(f"{fan.name:<10}", STRONG)
             line.add(f"speed {low:3.0f}% → {high:3.0f}%   ", ACCENT)
             line.add(f"RPM {min(values(self.samples, 1) or [0]):>5} → {max(values(self.samples, 1) or [0]):>5}", ACCENT)
-            line.add("   rose with the load and the RPM followed" if ok else
-                     "   didn't rise with the load" if not rose else "   the RPM didn't follow the speed", MUTED)
+            if not called:
+                peaks = ", ".join(f"{name} {max(r[2][name] for r in loaded if r[2].get(name) is not None):.0f}°C"
+                                  for name in fan.curves
+                                  if any(r[2].get(name) is not None for r in loaded))
+                why = f"   the load didn't warm what it follows ({peaks or 'no readings'}): nothing to follow"
+            elif ok:
+                why = "   rose with the load and the RPM followed"
+            else:
+                why = "   didn't rise with the load" if not rose else "   the RPM didn't follow the speed"
+            line.add(why, MUTED)
             out.append(line)
         peaks = "   ".join(f"{name} {value:.0f}°C" for name, value in self.peaks.items())
         out.append(Line().add("  peaks:  " + peaks, MUTED))

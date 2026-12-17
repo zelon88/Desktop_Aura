@@ -68,6 +68,7 @@ LIGHTS_SERVICE = "Desktop-Aura.service"
 FANS_SERVICE = "Desktop-Aura-fans.service"
 FANS_BIN = "/usr/local/libexec/desktop-aura-fans"
 FANS_STATUS = "/run/desktop-aura-fans/status.json"
+FANS_SETTINGS = "/etc/desktop-aura/fans.settings.py"
 ELECDEX_AUTOSTART = os.path.join(CONFIG, "autostart", "elecdex.desktop")
 XSCREENSAVER = os.path.join(HOME, ".xscreensaver")
 SAVED_MODE = os.path.join(STATE, "xscreensaver-mode")
@@ -246,6 +247,22 @@ def fan_status():
         return None
 
 
+def fans_out_of_date():
+    """What of the installed fan control differs from the repo ("" if
+    nothing): the running controller only changes when setup.sh installs it."""
+    stale = []
+    for what, repo_copy, installed in (
+            ("controller", os.path.join(REPO, "fans", "aura-fans.py"), FANS_BIN),
+            ("curves", os.path.join(machine_dir(), "fans.settings.py"), FANS_SETTINGS)):
+        try:
+            with open(repo_copy, "rb") as a, open(installed, "rb") as b:
+                if a.read() != b.read():
+                    stale.append(what)
+        except OSError:
+            pass
+    return " and ".join(stale)
+
+
 def part_state(part):
     """(on now: True, False or None if it can't tell, what it is doing)."""
     if part == "lights":
@@ -281,7 +298,9 @@ def part_state(part):
         sensors = status.get("sensors", {})
         temps = "  ".join(f"{name} {value:.0f}°" for name, value in sensors.items()
                           if name in ("cpu", "gpu") and value is not None)
-        return True, f"{len(status.get('fans', {}))} fans" + (f" · {temps}" if temps else "")
+        stale = fans_out_of_date()
+        return True, (f"{len(status.get('fans', {}))} fans" + (f" · {temps}" if temps else "")
+                      + (f" · {stale} older than the repo: aura on fans" if stale else ""))
     if part == "look":
         on = os.path.isdir(THEME_BACKUP)
         return on, "applied" if on else "the desktop's own look"
