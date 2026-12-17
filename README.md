@@ -441,7 +441,9 @@ It errs toward cooling:
 - A sensor it can't read for 10 seconds runs its fans at full speed (unless
   the sensor is marked optional, like the GPU's, whose driver can be
   reloaded).
-- Past a sensor's `PANIC` temperature, every fan runs flat out.
+- At a sensor's `PANIC` temperature, every fan runs flat out, until the
+  sensor is 4 °C under it and 20 seconds have passed (`PANIC_RELEASE`,
+  `PANIC_HOLD`), so a temperature sitting on the line doesn't flap them.
 - A fan that stops turning while it should spin runs flat out, and the log
   says so.
 - No fan goes below its `min`, or below the slowest speed `--calibrate`
@@ -455,6 +457,16 @@ systemctl status Desktop-Aura-fans                  # is it running?
 journalctl -u Desktop-Aura-fans -f                  # its log
 sudo systemctl stop Desktop-Aura-fans               # the BIOS takes the fans back
 ```
+
+`fans/fan-test.py` shows it all at work: an 11-minute stress test (all CPU
+threads on matrix math, then the NVIDIA GPU on a CUDA kernel, then both,
+then the GPU alone, then a cool-down) on a full-screen view of every
+temperature, each fan's speed, RPM and the sensor driving it, with a
+verdict at the end and a CSV of every second in
+`~/.cache/desktop-aura/fan-test/`. It holds the load just under the panic
+lines (`HOLD`), stops it outright at `STOP_AT`, and stops it if the fan
+service does; q stops it at any time. `--quick` runs a 3-minute version,
+`--no-gpu` the CPU only.
 
 `--calibrate` measures how slow each fan can turn: stop the service, run
 `sudo fans/aura-fans.py --calibrate`, and start it again. It takes about 90

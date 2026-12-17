@@ -15,7 +15,8 @@ fans go back to the BIOS's own control: the service runs `--restore` after it.
 Safety
   - A sensor that can't be read for SENSOR_GRACE seconds runs the fans that
     follow it at FAILSAFE_PERCENT (unless the sensor is "optional").
-  - Above a sensor's PANIC temperature every fan runs flat out.
+  - At a sensor's PANIC temperature every fan runs flat out, until it is
+    PANIC_RELEASE degrees under it and PANIC_HOLD seconds have passed.
   - No fan goes below its "min", or below what --calibrate measured it needs
     to keep turning, plus a margin.
   - A fan that stops turning while it should spin is run flat out and logged.
@@ -81,6 +82,8 @@ SENSORS = {
 
 # Above these temperatures (°C), by sensor, every fan runs at 100%.
 PANIC = {"cpu": 90}
+PANIC_RELEASE = 4          # °C under its PANIC line a sensor must fall before the panic ends
+PANIC_HOLD = 20.0          # seconds, at least, that a panic keeps every fan flat out
 
 # The fans: {name: fan}. A fan is
 #   {"chip": hwmon name, "pwm": N,          its pwmN (and fanN for its speed)
@@ -98,7 +101,7 @@ DEFAULTS = {name: value for name, value in globals().items() if name.isupper()}
 
 HWMON = "/sys/class/hwmon"
 SERVICE = "Desktop-Aura-fans"
-MANUAL, AUTOMATIC = 1, 2   # it87's pwmN_enable: 0 = full speed, 1 = set by hand, 2 = the chip's curve
+FULL, MANUAL, AUTOMATIC = 0, 1, 2   # it87's pwmN_enable: full speed, set by hand, the chip's curve
 
 
 def say(message):
@@ -444,11 +447,17 @@ class Fan:
         if something switched it out of manual mode."""
         if not self.locate():
             return
-        if self.mode() != MANUAL:
-            say(f"{self.name}: was switched to mode {self.mode()}; taking it back")
+        value = round(percent * 255 / 100)
+        mode = self.mode()
+        # it87 reports a fan set by hand to 255 as "full speed" (mode 0) on
+        # some chips: that is still ours, though leaving 255 needs manual mode.
+        at_full = mode == FULL and self.duty is not None and round(self.duty * 255 / 100) >= 255
+        if mode != MANUAL and not at_full:
+            say(f"{self.name}: was switched to mode {mode}; taking it back")
             write_number(self.pwm_path("_enable"), MANUAL)
             self.written_at = 0.0
-        value = round(percent * 255 / 100)
+        elif at_full and value < 255:
+            write_number(self.pwm_path("_enable"), MANUAL)
         if self.duty is None or round(self.duty * 255 / 100) != value or now - self.written_at >= REFRESH_SECONDS:
             write_number(self.pwm_path(), value)
             self.written_at = now
@@ -513,12 +522,31 @@ def build(sysfs):
     return sensors, fans
 
 
-def panic_reason(sensors):
+def panic_reason(sensors, margin=0):
     for name, limit in PANIC.items():
         value = sensors[name].raw
-        if value is not None and value >= limit:
+        if value is not None and value >= limit - margin:
             return f"{name} {value:.0f}°C >= {limit}°C"
     return ""
+
+
+class Panic:
+    """Every fan flat out once a sensor reaches its PANIC line, until it is
+    PANIC_RELEASE degrees under it and PANIC_HOLD seconds have passed, so a
+    temperature sitting on the line doesn't flap the fans."""
+
+    def __init__(self):
+        self.reason, self.since = "", 0.0
+
+    def update(self, sensors, now):
+        tripped = panic_reason(sensors)
+        if tripped and not self.reason:
+            self.reason, self.since = tripped, now
+            say(f"PANIC: {tripped}: every fan flat out")
+        elif self.reason and not panic_reason(sensors, PANIC_RELEASE) and now - self.since >= PANIC_HOLD:
+            say(f"panic over after {now - self.since:.0f} s: back to the curves")
+            self.reason = ""
+        return self.reason
 
 
 def slew(current, target, dt):
@@ -592,6 +620,7 @@ def run(sysfs, dry_run):
         notify("READY=1")
         last = time.monotonic()
         last_print = 0.0
+        panic_state = Panic()
         while not stopping:
             now = time.monotonic()
             dt, last = max(0.001, now - last), now
@@ -604,7 +633,7 @@ def run(sysfs, dry_run):
                 elif sensor.reported and sensor.failed_since is None:
                     sensor.reported = False
                     say(f"{sensor.name}: readable again")
-            panic = panic_reason(sensors)
+            panic = panic_state.update(sensors, now)
             for fan in fans:
                 target, fan.reason = fan.target(sensors, now, panic)
                 duty = slew(fan.duty, target, dt)
