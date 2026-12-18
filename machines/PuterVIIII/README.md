@@ -91,11 +91,16 @@ working late (`codestream.settings.py`):
 
 | Monitor | Who | How |
 |---|---|---|
-| 1, U2211H | the build server | machine coding, lightly loaded: fast and smooth |
-| 2, P2213 | the junior developer, on HRConvert2 | human coding: slow, more typos, long stares |
-| 3, P2412H | the senior developer, on HRCloud3 | human coding: quick, hardly a typo, bigger type |
-| 4, P2213 | the test runner | machine coding, swamped: stalls and bursts of whole lines |
-| 5, 1908FP | the wildcard | `random`: a different preset, pace and colors each time |
+| 1, U2211H | the build server | machine coding, lightly loaded: fast and smooth; says what it's doing |
+| 2, P2213 | the junior developer, on HRConvert2 | human coding: slow, more typos, long stares; effort and activity meters |
+| 3, P2412H | the senior developer, on HRCloud3 | human coding: quick, hardly a typo, bigger type; effort and activity meters |
+| 4, P2213 | the test runner | machine coding, swamped: stalls and bursts of whole lines; says what it's doing |
+| 5, 1908FP | the wildcard | `random`: a different preset, pace and theme each time, on an old CRT (scan lines, rolling band) |
+
+Each monitor is a workstation's screen, in the TRON theme: the code in a framed
+box, and a title bar with the HonestRepair logo in the theme's colors, the
+monitor's role ("HONESTREPAIR // TEST RUNNER"), the host, the user, the date
+and the time.
 
 ## The look
 

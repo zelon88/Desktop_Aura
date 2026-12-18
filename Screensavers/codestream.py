@@ -16,6 +16,17 @@ BLOCK_MAX_LINES lines (one, for "human": each line when Enter is pressed).
 A small meter in the top right corner shows the pretend load and the speed
 (for "human", the typing speed in words a minute).
 
+Looks, all off unless set: THEME colors everything at once (tron, amber,
+phosphor, ice, crimson, synthwave; the amber, phosphor and crimson ones in
+shades of one color, like old terminals). FRAME puts the code in a box on
+part of the screen, with a border around it. TITLE_BAR runs a bar along the
+box's top, with a logo, a title, the host, user, date and time, and the
+meters. SCANLINES lays an old CRT's scan lines over the box, the border or
+both, and BURST rolls a washed-out band down them now and then, as when a
+camcorder films a CRT. EFFORT adds a made-up "cognitive effort" bar that
+rises, falls and spikes, and ACTIVITY says in words what the developer (or
+the machine) is doing.
+
 The code comes from the folders and git repositories named on the command line
 (or in SOURCES), mixed together, one file (or a part of a long one) at a time,
 in random order. A repository is given as a URL, or as owner/name for GitHub.
@@ -54,9 +65,14 @@ Desktop-Aura repo it came from.
 
 import argparse
 import ast
+import base64
+import bisect
 import collections
+import colorsys
 import copy
 import ctypes
+import getpass
+import io
 import math
 import os
 import pprint
@@ -65,6 +81,7 @@ import random
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -115,10 +132,80 @@ SHOW_HEADERS = True        # a line naming each file before it
 HEADER_WIDTH = 72          # that line's length, in characters
 CURSOR = "block"           # where the text is typed: "block", "blink" or "none"
 WINDOW_SIZE = "1280x800"   # without --geometry
-SHOW_LOAD = True           # the meter in the top right corner
-METER_LINES = 62           # sets the meter's font size, as LINES_ON_SCREEN sets the code's
-METER_SAMPLES = 24         # its history, in samples
+SHOW_LOAD = True           # the load meter, top right
+METER_LINES = 62           # sets the meters' font size, as LINES_ON_SCREEN sets the code's
+METER_SAMPLES = 24         # the load meter's history, in samples
 METER_SECONDS = 1.0        # between samples
+
+# Themes: THEME sets the colors above and below (and, for some, STYLE and
+# MONOCHROME) all at once. A setting given in the same place as THEME, or
+# later, still wins (see "Settings" in the docstring).
+THEME = None               # one of THEMES, "random" for any of them, or None: the colors as set
+MONOCHROME = False         # finished code in shades of ACCENT_COLOR's hue instead of STYLE's colors
+ACCENT_COLOR = "#8b9a91"   # the box's frame, the title bar's text and the effort bar
+
+# The viewer: the code in a box, framed, with a border around it
+FRAME = False              # True: the code sits in a framed box; the rest of the screen is border
+BOX_SIZE = (94, 92)        # with FRAME: the box's width and height, in % of the screen's
+BORDER_BACKGROUND = "#05080d"  # the border's color
+BORDER_GRID = True         # with FRAME: a faint grid of dots, and rulers along the box
+BORDER_LABELS = True       # with FRAME: the monitor's number, output and size, small, in the border
+
+# An old CRT: dark scan lines, and now and then a washed-out band that rolls
+# down the screen, as when a camcorder films a CRT out of sync
+SCANLINES = None           # scan lines over the "box", the "border" or "both"; None: none
+SCANLINE_GAP = 3           # a scan line every this many pixels
+SCANLINE_COLOR = "#000000"  # the scan lines' color
+BURST = False              # with SCANLINES: the rolling washed-out band
+BURST_EVERY = (3.0, 11.0)  # seconds between bands
+BURST_SECONDS = (0.9, 2.4)  # how long one takes to roll across the screen
+BURST_HEIGHT = (0.08, 0.3)  # its height, as a share of the screen's
+BURST_COLOR = "#575e5e"    # the scan lines' color in the middle of the band
+
+# The title bar, across the top of the box
+TITLE_BAR = False          # a bar with a logo, TITLE, TITLE_FIELDS and the meters
+TITLE = "codestream"       # its title: {host}, {user}, {monitor} and {output} are filled in
+TITLE_LOGO = None          # a picture (PNG, JPEG) at its left: a path, or one relative to the settings file's folder or the repo
+TITLE_FIELDS = ("host", "user", "date", "time")  # after the title: any of host, user, monitor, output, date, time
+TITLE_TINT = "theme"       # the title's and logo's color: "theme" (ACCENT_COLOR), "#rrggbb", or None (the logo's own)
+TITLE_BAR_BACKGROUND = "#0b0f0e"  # the bar's color
+DATE_FORMAT = "%Y-%m-%d"   # the date field, as strftime writes it
+TIME_FORMAT = "%H:%M:%S"   # the time field, the same way
+
+# Two made-up meters, next to the load meter (in the title bar, or else in the
+# strip along the top)
+EFFORT = False             # a "cognitive effort" bar that rises, falls and spikes
+EFFORT_LABEL = "cognitive effort"  # the bar's name
+EFFORT_WIDTH = 14          # the bar's length, in characters
+EFFORT_SPIKE_EVERY = 16.0  # seconds between spikes, on average
+EFFORT_HOT_COLOR = "#efc139"  # the bar's color above 85 %
+ACTIVITY = False           # what the developer (or the machine) is doing, in words, with a spinner
+ACTIVITY_SECONDS = (4.0, 10.0)  # how long each lasts, unless what they're doing changes first
+# ACTIVITY's words, by what the cadence is doing ("human": reading, thinking,
+# typing, fixing a typo; "machine": streaming, line-buffered, stalled). In
+# them, {file} is the file being shown and {lang} its language.
+ACTIVITIES = {
+    "reading": ["Reading {file}", "Reviewing {file}", "Reading the surrounding code",
+                "Checking the call sites", "Getting oriented in {file}",
+                "Looking for how this was done before"],
+    "thinking": ["Weighing the approach", "Tracing the control flow", "Considering edge cases",
+                 "Checking assumptions", "Planning the next change", "Reasoning about state",
+                 "Thinking through error handling", "Reviewing the data model",
+                 "Sketching the interface", "Estimating the impact",
+                 "Working out the invariants", "Considering performance"],
+    "typing": ["Writing {lang}", "Implementing the change", "Refactoring {file}",
+               "Adding error handling", "Writing a helper", "Tightening the logic",
+               "Extending {file}", "Documenting as I go", "Cleaning up", "Wiring it together"],
+    "fixing a typo": ["Fixing a typo", "Correcting a mistake"],
+    "streaming": ["Compiling {file}", "Building", "Running the test suite", "Indexing sources",
+                  "Linting the {lang}", "Generating documentation", "Collecting coverage",
+                  "Running static analysis", "Packaging the release", "Checking formatting"],
+    "line-buffered": ["Running integration tests", "Linking", "Optimizing",
+                      "Resolving dependencies", "Building in parallel",
+                      "Under load: buffering output"],
+    "stalled": ["Waiting on I/O", "Waiting on a lock", "Waiting for a worker",
+                "Collecting garbage", "Waiting on the network", "Flushing to disk"],
+}
 
 # Pace
 CADENCE = "machine"        # how the code comes out: "machine" or "human"
@@ -184,6 +271,37 @@ PRESETS = {
               "SWEEP_LINES": 1, "EXCERPT_LINES": (30, 80), "CURSOR": "blink"},
 }
 
+# The themes THEME picks from. Each sets these settings; a settings file can
+# add its own: THEMES = dict(THEMES, mine={...}). tron, amber and phosphor are
+# elecdex's (and Desktop-Aura's) themes; amber, phosphor and crimson are
+# monochrome, like the terminals they're named after.
+THEMES = {
+    "tron": {"ACCENT_COLOR": "#aecacb", "RAW_COLOR": "#8a9fa1", "HEADER_COLOR": "#5a696c",
+             "BACKGROUND": "#000000", "BORDER_BACKGROUND": "#05080d",
+             "TITLE_BAR_BACKGROUND": "#0b1118", "BURST_COLOR": "#575e5e",
+             "EFFORT_HOT_COLOR": "#efc139", "MONOCHROME": False},
+    "amber": {"ACCENT_COLOR": "#f2960d", "RAW_COLOR": "#bd750a", "HEADER_COLOR": "#794b06",
+              "BACKGROUND": "#000000", "BORDER_BACKGROUND": "#0a0603",
+              "TITLE_BAR_BACKGROUND": "#160e06", "BURST_COLOR": "#68512e",
+              "EFFORT_HOT_COLOR": "#ffeb99", "MONOCHROME": True},
+    "phosphor": {"ACCENT_COLOR": "#31c445", "RAW_COLOR": "#269935", "HEADER_COLOR": "#186222",
+                 "BACKGROUND": "#000000", "BORDER_BACKGROUND": "#020703",
+                 "TITLE_BAR_BACKGROUND": "#061109", "BURST_COLOR": "#375c3c",
+                 "EFFORT_HOT_COLOR": "#bfffb2", "MONOCHROME": True},
+    "ice": {"ACCENT_COLOR": "#79c0ec", "RAW_COLOR": "#5e96b8", "HEADER_COLOR": "#3d6076",
+            "BACKGROUND": "#000000", "BORDER_BACKGROUND": "#03070c",
+            "TITLE_BAR_BACKGROUND": "#08121c", "BURST_COLOR": "#495b66",
+            "EFFORT_HOT_COLOR": "#f5ca47", "MONOCHROME": False, "STYLE": "nord"},
+    "crimson": {"ACCENT_COLOR": "#e74051", "RAW_COLOR": "#b5323f", "HEADER_COLOR": "#742029",
+                "BACKGROUND": "#000000", "BORDER_BACKGROUND": "#0a0304",
+                "TITLE_BAR_BACKGROUND": "#170709", "BURST_COLOR": "#653b3f",
+                "EFFORT_HOT_COLOR": "#ffc2a3", "MONOCHROME": True},
+    "synthwave": {"ACCENT_COLOR": "#ef61d3", "RAW_COLOR": "#bb4ca5", "HEADER_COLOR": "#783169",
+                  "BACKGROUND": "#000000", "BORDER_BACKGROUND": "#0b0312",
+                  "TITLE_BAR_BACKGROUND": "#160622", "BURST_COLOR": "#674360",
+                  "EFFORT_HOT_COLOR": "#47e4f5", "MONOCHROME": False, "STYLE": "paraiso-dark"},
+}
+
 # What RANDOMIZE varies, by CADENCE ("any": both). (low, high) picks a number
 # in between; a list picks one of its items.
 RANDOM_RANGES = {
@@ -196,7 +314,9 @@ RANDOM_RANGES = {
     "any": {"STYLE": ["monokai", "dracula", "native", "one-dark", "nord", "gruvbox-dark",
                       "github-dark", "solarized-dark", "fruity", "inkpot", "zenburn",
                       "material", "paraiso-dark", "stata-dark"],
-            "SHOW_LOAD": [True, True, False]},
+            "SHOW_LOAD": [True, True, False],
+            "THEME": [None, None, "tron", "amber", "phosphor", "ice", "crimson", "synthwave"],
+            "SCANLINES": [None, None, None, "box", "both"], "BURST": [False, True]},
 }
 
 # Every setting and its default, in the order above.
@@ -210,11 +330,30 @@ KEYBOARD = ["1234567890-=", "qwertyuiop[]", "asdfghjkl;'", "zxcvbnm,./"]  # US, 
 quiet = False
 # Characters that fit across the screen, once it is known: file headers are kept within it.
 columns = None
+# The monitor this copy is on, as (number, output name), and the settings
+# file's folder (TITLE_LOGO is looked for there): set by main().
+monitor_info = (None, None)
+settings_dir = None
 
 
 def say(message):
     if not quiet:
         print(f"codestream: {message}", file=sys.stderr, flush=True)
+
+
+def rgb(color):
+    """#rrggbb as (r, g, b), each 0 to 255."""
+    color = color.lstrip("#")
+    return tuple(int(color[k:k + 2], 16) for k in (0, 2, 4))
+
+
+def hexcolor(values):
+    return "#%02x%02x%02x" % tuple(max(0, min(255, round(v))) for v in values)
+
+
+def mix(a, b, amount):
+    """Color a (#rrggbb), moved amount (0 to 1) of the way to color b."""
+    return hexcolor(x + (y - x) * amount for x, y in zip(rgb(a), rgb(b)))
 
 
 # ---------------------------------------------------------------------------
@@ -300,9 +439,22 @@ def resolve(file_values, monitor, preset=None, randomize=False, sets=None):
         for name, spec in {**ranges.get("any", {}), **ranges.get(cadence, {})}.items():
             if name in DEFAULTS:
                 base[name] = random_value(spec, rng)
+    # A THEME sets its colors where it is given: a layer's own settings beat
+    # its theme, and a later layer's beat both.
+    themes = given("THEMES")
     values = copy.deepcopy(DEFAULTS)
     for layer in (base, file_values, entry, sets):
+        theme = layer.get("THEME")
+        if theme == "random":
+            theme = rng.choice(sorted(themes))
+        if theme is not None:
+            if theme not in themes:
+                sys.exit(f"codestream: no theme {theme!r}; there are: "
+                         f"{', '.join(sorted(themes))}, random")
+            values.update(known(themes[theme], f"THEMES[{theme!r}]"))
         values.update(layer)
+        if theme is not None:
+            values["THEME"] = theme
     values["PRESET"], values["RANDOMIZE"] = preset, randomize
     if values["CADENCE"] not in ("machine", "human"):
         sys.exit(f"codestream: CADENCE is {values['CADENCE']!r}; it can be \"machine\" or \"human\"")
@@ -579,27 +731,43 @@ def source_files(folder, top=None):
 # block is highlighted, or "header" for the dim file-name lines.
 
 class Item:
-    def __init__(self, runs):
+    def __init__(self, runs, label=None, language=None):
         self.runs = runs
+        self.label = label         # the file, as its header names it
+        self.language = language   # its lexer's name ("Python")
 
 
 class Colors:
-    """Pygments token types to (color, bold, italic), from STYLE."""
+    """Pygments token types to (color, bold, italic), from STYLE. With tint
+    (#rrggbb, for MONOCHROME), every color becomes a shade of tint's hue, as
+    light as the style's own color was."""
 
-    def __init__(self, name):
+    def __init__(self, name, tint=None):
         try:
             self.style = get_style_by_name(name)
         except ClassNotFound:
             say(f"no Pygments style {name!r}; using monokai")
             self.style = get_style_by_name("monokai")
-        self.default = "#" + (self.style.style_for_token(Token).get("color") or "f8f8f2")
+        self.tint = None
+        if tint:
+            hue, _, saturation = colorsys.rgb_to_hls(*(v / 255 for v in rgb(tint)))
+            self.tint = (hue, max(0.35, saturation))
+        self.default = self.shade("#" + (self.style.style_for_token(Token).get("color") or "f8f8f2"))
         self.cache = {}
+
+    def shade(self, color):
+        if not self.tint:
+            return color
+        r, g, b = (v / 255 for v in rgb(color))
+        luma = 0.299 * r + 0.587 * g + 0.114 * b
+        return hexcolor(v * 255 for v in colorsys.hls_to_rgb(self.tint[0], 0.3 + 0.55 * luma,
+                                                             self.tint[1]))
 
     def __call__(self, ttype):
         key = self.cache.get(ttype)
         if key is None:
             found = self.style.style_for_token(ttype)
-            color = "#" + found["color"] if found.get("color") else self.default
+            color = self.shade("#" + found["color"]) if found.get("color") else self.default
             key = self.cache[ttype] = (color, bool(found.get("bold")), bool(found.get("italic")))
         return key
 
@@ -686,7 +854,7 @@ def read_item(path, label, colors, rng, first):
     except Exception as error:  # a lexer bug shouldn't stop the show
         say(f"{label}: {error}")
         return None
-    return Item(runs) if len(runs) > code_start else None
+    return Item(runs, label, lexer.name) if len(runs) > code_start else None
 
 
 def add_run(runs, text, key):
@@ -698,7 +866,7 @@ def add_run(runs, text, key):
 
 def producer(sources, out, rng):
     """Feeds Items into out, forever (a background thread)."""
-    colors = Colors(STYLE)
+    colors = Colors(STYLE, ACCENT_COLOR if MONOCHROME else None)
     first = True
 
     def note(message):
@@ -928,6 +1096,436 @@ class Typist:
 
 
 # ---------------------------------------------------------------------------
+# Looks: the made-up meters, the title bar, the viewer's border, scan lines
+
+class Effort:
+    """EFFORT, the made-up "cognitive effort": it drifts with what the cadence
+    is doing (thinking costs more than typing), rises fast, falls slowly, and
+    spikes now and then."""
+
+    LEVELS = {"thinking": 0.72, "reading": 0.55, "fixing a typo": 0.66, "typing": 0.4,
+              "streaming": 0.36, "line-buffered": 0.62, "stalled": 0.5}
+
+    def __init__(self, rng):
+        self.rng = rng
+        self.phase = rng.uniform(0, 1000)
+        self.level = 0.3
+        self.wander = 0.0
+        self.spike_until = 0.0
+        self.spike_level = 0.0
+        self.next_spike = time.monotonic() + rng.expovariate(1 / max(1.0, EFFORT_SPIKE_EVERY))
+
+    def step(self, now, dt, state):
+        t = now + self.phase
+        self.wander = 0.96 * self.wander + self.rng.uniform(-0.04, 0.04)
+        target = (self.LEVELS.get(state, 0.45) + self.wander
+                  + 0.12 * math.sin(2 * math.pi * t / 23.0) + 0.06 * math.sin(2 * math.pi * t / 6.1))
+        if now >= self.next_spike:
+            self.spike_until = now + self.rng.uniform(0.6, 2.5)
+            self.spike_level = self.rng.uniform(0.86, 1.0)
+            self.next_spike = self.spike_until + self.rng.expovariate(1 / max(1.0, EFFORT_SPIKE_EVERY))
+        if now < self.spike_until:
+            target = max(target, self.spike_level)
+        rate = 4.0 if target > self.level else 0.9
+        self.level += (target - self.level) * (1 - math.exp(-rate * dt))
+        self.level = min(1.0, max(0.02, self.level + self.rng.uniform(-0.012, 0.012)))
+        return self.level
+
+    @staticmethod
+    def bar(level, width):
+        """level (0 to 1) as a bar width characters long, in eighths, on a
+        faint track."""
+        full, part = divmod(round(level * width * 8), 8)
+        text = "█" * full + ("▏▎▍▌▋▊▉"[part - 1] if part and full < width else "")
+        return text.ljust(width, "░")
+
+
+class Activity:
+    """ACTIVITY: what the developer (or the machine) is doing, from
+    ACTIVITIES. A new phrase when what the cadence does changes (held at least
+    two seconds, so it doesn't flicker), and a fresh one every
+    ACTIVITY_SECONDS."""
+
+    SPINNER = "▖▘▝▗"
+
+    def __init__(self, rng):
+        self.rng = rng
+        self.state = None
+        self.template = None
+        self.phrase = ""
+        self.until = self.held = 0.0
+
+    def step(self, now, state, label, language):
+        phrases = ACTIVITIES.get(state) or []
+        if phrases and ((state != self.state and now >= self.held) or now >= self.until):
+            usable = [p for p in phrases if p != self.template
+                      and (label or "{file}" not in p) and (language or "{lang}" not in p)]
+            self.template = self.rng.choice(usable or phrases)
+            self.phrase = (self.template.replace("{file}", os.path.basename(label or "the code"))
+                           .replace("{lang}", language or "code"))
+            self.state = state
+            self.until = now + self.rng.uniform(*ACTIVITY_SECONDS)
+            self.held = now + 2.0
+        return f"{self.SPINNER[int(now * 6) % 4]} {self.phrase}…" if self.phrase else ""
+
+
+def find_file(path):
+    """path, if it is a file: as given (with ~), or relative to the settings
+    file's folder or the Desktop-Aura repo. None if it is nowhere."""
+    path = os.path.expanduser(str(path))
+    places = [""] if os.path.isabs(path) else [settings_dir, REPO]
+    for folder in places:
+        if folder is not None:
+            candidate = os.path.join(folder, path)
+            if os.path.isfile(candidate):
+                return candidate
+    return None
+
+
+def load_logo(setting, size, tint, background):
+    """TITLE_LOGO as a Tk image at most size pixels high, laid on background,
+    in shades of tint (#rrggbb) if tint is given. None if it can't be read."""
+    path = find_file(setting)
+    if not path:
+        say(f"TITLE_LOGO: no picture at {setting}")
+        return None
+    try:
+        from PIL import Image, ImageOps
+    except ImportError:  # Tk alone: its own size, shrunk by a whole factor, not tinted
+        try:
+            image = tk.PhotoImage(file=path)
+        except tk.TclError as error:
+            say(f"TITLE_LOGO: {error}")
+            return None
+        return image.subsample(max(1, math.ceil(image.height() / max(1, size))))
+    try:
+        image = Image.open(path).convert("RGBA")
+    except (OSError, ValueError) as error:
+        say(f"TITLE_LOGO: can't read {path}: {error}")
+        return None
+    image.thumbnail((size * 6, size), Image.LANCZOS)
+    alpha = image.getchannel("A")
+    if tint:
+        luma = image.convert("L")
+        try:
+            luma = ImageOps.autocontrast(luma, cutoff=1, mask=alpha)
+        except TypeError:  # Pillow before 8.3
+            luma = ImageOps.autocontrast(luma, cutoff=1)
+        low, high = rgb(background), rgb(tint)
+        face = Image.merge("RGB", [luma.point([round(low[c] + (high[c] - low[c]) * (0.22 + 0.78 * v / 255))
+                                               for v in range(256)]) for c in range(3)])
+    else:
+        face = image.convert("RGB")
+    picture = Image.composite(face, Image.new("RGB", image.size, background), alpha)
+    data = io.BytesIO()
+    picture.save(data, "PNG")
+    return tk.PhotoImage(data=base64.b64encode(data.getvalue()))
+
+
+def fill_in(text):
+    """TITLE with {host}, {user}, {monitor} and {output} filled in."""
+    number, output = monitor_info
+    for name, value in (("host", socket.gethostname()), ("user", user_name()),
+                        ("monitor", str(number or "?")), ("output", output or "?")):
+        text = text.replace("{" + name + "}", value)
+    return text
+
+
+def user_name():
+    try:
+        return getpass.getuser()
+    except (KeyError, OSError):
+        return "?"
+
+
+class Status:
+    """The load meter and the made-up meters. With TITLE_BAR they sit in a bar
+    across the top of the box, with the logo, TITLE and TITLE_FIELDS; without
+    it, in a strip along the top, as the load meter alone always has."""
+
+    # TITLE_FIELDS that don't fit are left out in this order, then TITLE is cut short.
+    DROP_FIRST = ("date", "output", "monitor", "user", "host", "time")
+
+    def __init__(self, box, font, cadence, rng, width):
+        self.cadence = cadence
+        self.effort = Effort(rng) if EFFORT else None
+        self.activity = Activity(rng) if ACTIVITY else None
+        self.last = time.monotonic()
+        self.label = self.language = None
+        self.clock = []            # [(Label, strftime format)]
+        self.shown = {}            # what each Label shows now, so unchanged ones aren't redrawn
+        self.load = self.doing = self.bar = self.percent = None
+        self.hot = False
+        self.logo = None           # Tk drops an image nobody holds on to
+        if TITLE_BAR:
+            self.title_bar(box, font, width)
+        else:
+            self.strip(box, font)
+
+    def label_in(self, parent, text="", fg=None, font=None, side="left", anchor="center", **pack):
+        label = tk.Label(parent, text=text, fg=fg, bg=parent["bg"], font=font, bd=0,
+                         padx=0, pady=0, anchor=anchor)
+        label.pack(side=side, **pack)
+        return label
+
+    def strip(self, box, font):
+        strip = tk.Frame(box, bg=BACKGROUND, bd=0, highlightthickness=0)
+        strip.pack(side="top", fill="x", pady=(PADDING[1], 0))
+        # The right side is packed first, so a long activity is the one cut short.
+        if SHOW_LOAD:
+            self.load = self.label_in(strip, fg=HEADER_COLOR, font=font, side="right",
+                                      padx=(0, PADDING[0]))
+        if self.effort:
+            self.effort_widgets(strip, font, EFFORT_LABEL, HEADER_COLOR, gap=" " * 3)
+        if self.activity:
+            self.doing = self.label_in(strip, fg=HEADER_COLOR, font=font, anchor="w",
+                                       fill="x", expand=True, padx=(PADDING[0], 0))
+
+    def title_bar(self, box, font, width):
+        bg = TITLE_BAR_BACKGROUND
+        tint = ACCENT_COLOR if TITLE_TINT in (None, "theme") else TITLE_TINT
+        dim = mix(bg, tint, 0.5)
+        bold = tkfont.Font(font=font)
+        bold.configure(weight="bold")
+        bar = tk.Frame(box, bg=bg, bd=0, highlightthickness=0)
+        bar.pack(side="top", fill="x")
+        tk.Frame(box, bg=mix(BACKGROUND, ACCENT_COLOR, 0.35), height=1, bd=0,
+                 highlightthickness=0).pack(side="top", fill="x")
+        two_rows = bool(self.effort or self.activity)
+        line = font.metrics("linespace")
+        pad = max(3, line // 3)
+        room = width - 2 * PADDING[0]
+        if TITLE_LOGO:
+            size = line * (2 if two_rows else 1) + (pad // 2 if two_rows else 0)
+            self.logo = load_logo(TITLE_LOGO, size, None if TITLE_TINT is None else tint, bg)
+            if self.logo:
+                tk.Label(bar, image=self.logo, bg=bg, bd=0, padx=0, pady=0).pack(
+                    side="left", padx=(PADDING[0], 0), pady=pad)
+                room -= self.logo.width() + PADDING[0]
+        rows = tk.Frame(bar, bg=bg, bd=0, highlightthickness=0)
+        rows.pack(side="left", fill="both", expand=True, padx=PADDING[0], pady=pad)
+        top = tk.Frame(rows, bg=bg, bd=0, highlightthickness=0)
+        top.pack(side="top", fill="x")
+        if SHOW_LOAD:
+            self.load = self.label_in(top, fg=ACCENT_COLOR, font=font, side="right")
+            room -= font.measure(" " * (METER_SAMPLES + 6) + self.cadence.meter(99.0)[1])
+        # The first row: TITLE, then the fields, as many as fit.
+        number, output = monitor_info
+        known_fields = {"host": ("HOST", socket.gethostname()), "user": ("USER", user_name()),
+                        "monitor": ("MON", str(number or "?")), "output": ("OUT", output or "?"),
+                        "date": ("", None), "time": ("", None)}
+        fields = []
+        for field in TITLE_FIELDS:
+            if field in known_fields:
+                fields.append(field)
+            else:
+                say(f"TITLE_FIELDS: no field {field!r}; there are: {', '.join(known_fields)}")
+
+        def text(field):
+            name, value = known_fields[field]
+            form = DATE_FORMAT if field == "date" else TIME_FORMAT
+            return name, value if value is not None else time.strftime(form), value is None
+
+        def wide(field):
+            name, value, _ = text(field)
+            return font.measure("  ┊  " + (name + " " if name else "") + value)
+
+        while fields and sum(map(wide, fields)) > room - bold.measure(fill_in(str(TITLE))):
+            fields.remove(next(f for f in self.DROP_FIRST + tuple(fields) if f in fields))
+        title = fill_in(str(TITLE))
+        if bold.measure(title) > room:
+            while len(title) > 1 and bold.measure(title + "…") > room:
+                title = title[:-1]
+            title += "…"
+        self.label_in(top, title, tint, bold)
+        for field in fields:
+            name, value, ticking = text(field)
+            self.label_in(top, "  ┊  ", dim, font)
+            if name:
+                self.label_in(top, name + " ", dim, font)
+            label = self.label_in(top, value, tint, font)
+            if ticking:
+                self.clock.append((label, DATE_FORMAT if field == "date" else TIME_FORMAT))
+        if two_rows:
+            bottom = tk.Frame(rows, bg=bg, bd=0, highlightthickness=0)
+            bottom.pack(side="top", fill="x")
+            if self.effort:
+                self.effort_widgets(bottom, font, EFFORT_LABEL.upper(), dim, gap="")
+            if self.activity:
+                self.doing = self.label_in(bottom, fg=RAW_COLOR, font=font, anchor="w",
+                                           fill="x", expand=True)
+        self.tick_clock()
+
+    def effort_widgets(self, parent, font, name, dim, gap):
+        """The effort bar, packed from the right: its name, ▕bar▏, percent."""
+        self.percent = self.label_in(parent, fg=ACCENT_COLOR, font=font, side="right")
+        self.bar = self.label_in(parent, fg=ACCENT_COLOR, font=font, side="right")
+        self.label_in(parent, f"{gap}{name} ", dim, font, side="right")
+
+    def set(self, label, text):
+        if label is not None and self.shown.get(label) != text:
+            label.configure(text=text)
+            self.shown[label] = text
+
+    def show_load(self, text):
+        self.set(self.load, text)
+
+    def tick_clock(self):
+        for label, form in self.clock:
+            self.set(label, time.strftime(form))
+
+    def animate(self, now, item):
+        """Called every frame; moves the meters on ten times a second."""
+        dt = now - self.last
+        if dt < 0.1:
+            return
+        self.last = now
+        if item is not None and item.label:
+            self.label, self.language = item.label, item.language
+        state = self.cadence.state
+        if self.effort:
+            level = self.effort.step(now, min(dt, 0.5), state)
+            self.set(self.bar, Effort.bar(level, max(4, EFFORT_WIDTH)))
+            self.set(self.percent, f" {round(level * 100):3d}%")
+            hot = level > 0.85
+            if hot != self.hot:
+                self.hot = hot
+                for label in (self.bar, self.percent):
+                    label.configure(fg=EFFORT_HOT_COLOR if hot else ACCENT_COLOR)
+        if self.activity:
+            self.set(self.doing, self.activity.step(now, state, self.label, self.language))
+        self.tick_clock()
+
+
+class Border:
+    """FRAME's border: a canvas under the box, with a faint grid of dots,
+    rulers along the box, its outline, corner marks, and the monitor named in
+    a corner."""
+
+    GRID = 24  # pixels between dots, and between the rulers' ticks
+
+    def __init__(self, root, width, height, box):
+        self.canvas = canvas = tk.Canvas(root, bg=BORDER_BACKGROUND, bd=0, highlightthickness=0,
+                                         width=width, height=height)
+        canvas.place(x=0, y=0, width=width, height=height)
+        bx, by, bw, bh = box
+        room = min(bx, by, width - bx - bw, height - by - bh)
+        if room < 8:
+            return  # too thin a border to draw in
+        faint = mix(BORDER_BACKGROUND, ACCENT_COLOR, 0.14)
+        dim = mix(BORDER_BACKGROUND, ACCENT_COLOR, 0.4)
+        gap = min(5, room // 4)
+        x0, y0, x1, y1 = bx - gap, by - gap, bx + bw + gap - 1, by + bh + gap - 1
+        step = self.GRID
+        if BORDER_GRID:
+            for x in range(step // 2, width, step):
+                for y in range(step // 2, height, step):
+                    if not (x0 - 12 <= x <= x1 + 12 and y0 - 12 <= y <= y1 + 12):
+                        canvas.create_line(x, y, x + 1, y, fill=faint)
+            ticks = max(2, min(8, room // 3))
+            for k, x in enumerate(range(bx, bx + bw, step)):
+                length = ticks if k % 5 == 0 else ticks // 2
+                canvas.create_line(x, y0 - 3, x, y0 - 3 - length, fill=dim)
+                canvas.create_line(x, y1 + 3, x, y1 + 3 + length, fill=dim)
+            for k, y in enumerate(range(by, by + bh, step)):
+                length = ticks if k % 5 == 0 else ticks // 2
+                canvas.create_line(x0 - 3, y, x0 - 3 - length, y, fill=dim)
+                canvas.create_line(x1 + 3, y, x1 + 3 + length, y, fill=dim)
+        canvas.create_rectangle(x0, y0, x1, y1, outline=dim)
+        arm = max(10, min(32, room))
+        for cx, cy, dx, dy in ((x0, y0, 1, 1), (x1, y0, -1, 1), (x0, y1, 1, -1), (x1, y1, -1, -1)):
+            canvas.create_line(cx, cy + dy * arm, cx, cy, cx + dx * arm, cy,
+                               fill=ACCENT_COLOR, width=2, capstyle="projecting")
+        if BORDER_LABELS:
+            size = max(8, min(round(height / 90), room - gap - 12))
+            small = tkfont.Font(root=root, family=FONT_FAMILY, size=-size)
+            if small.metrics("linespace") + gap + 10 <= room:
+                number, output = monitor_info
+                where = " · ".join(part for part in (number and f"MONITOR {number}", output) if part)
+                canvas.create_text(x0 + arm + 8, y0 - 6, anchor="sw", font=small, fill=dim,
+                                   text=f"// {where or 'CODESTREAM'}")
+                canvas.create_text(x1 - arm - 8, y1 + 6, anchor="ne", font=small, fill=dim,
+                                   text=f"{width}×{height}  ·  {CADENCE.upper()}")
+
+
+class Scanlines:
+    """SCANLINES: a dark line every SCANLINE_GAP pixels, over the box (as thin
+    windows laid on it: Tk draws nothing see-through) and/or the border (as
+    lines on its canvas). With BURST, a band that now and then rolls down the
+    screen turns them light, washing the picture out."""
+
+    LEVELS = 6  # shades between SCANLINE_COLOR and BURST_COLOR
+
+    def __init__(self, root, border, box, width, height, rng):
+        self.rng = rng
+        self.border = border
+        self.height = height
+        bx, by, bw, bh = box
+        over_box = SCANLINES in ("box", "both")
+        over_border = SCANLINES in ("border", "both") and border is not None
+        if SCANLINES not in ("box", "border", "both"):
+            say(f"SCANLINES is {SCANLINES!r}; it can be \"box\", \"border\", \"both\" or None")
+        self.shades = [mix(SCANLINE_COLOR, BURST_COLOR, k / self.LEVELS)
+                       for k in range(self.LEVELS + 1)]
+        self.ys, self.lines = [], []  # each line's y, and what draws it
+        gap = max(2, int(SCANLINE_GAP))
+        for y in range(gap - 1, height, gap):
+            parts = []
+            if over_border:
+                parts.append(border.canvas.create_line(0, y, width, y, fill=SCANLINE_COLOR))
+            if over_box and by <= y < by + bh:
+                line = tk.Frame(root, bg=SCANLINE_COLOR, bd=0, highlightthickness=0)
+                line.place(x=bx, y=y, width=bw, height=1)
+                parts.append(line)
+            if parts:
+                self.ys.append(y)
+                self.lines.append(parts)
+        self.level = {}               # the lines the band lights now: index -> shade
+        self.band = None
+        self.next_band = time.monotonic() + rng.uniform(*BURST_EVERY)
+
+    def shade(self, k, level):
+        color = self.shades[level]
+        for part in self.lines[k]:
+            if isinstance(part, int):
+                self.border.canvas.itemconfigure(part, fill=color)
+            else:
+                part.configure(bg=color)
+
+    def roll(self, now):
+        """BURST: move the band on, if one is rolling."""
+        if not BURST or not self.lines:
+            return
+        if self.band is None:
+            if now < self.next_band:
+                return
+            self.band = (now, self.rng.uniform(*BURST_SECONDS),
+                         max(6, self.rng.uniform(*BURST_HEIGHT) * self.height),
+                         self.rng.uniform(0.6, 1.0))
+        start, seconds, size, strength = self.band
+        progress = (now - start) / seconds
+        want = {}
+        if progress < 1:
+            middle, half = -size / 2 + (self.height + size) * progress, size / 2
+            flicker = strength * self.rng.uniform(0.85, 1.0)
+            low = bisect.bisect_left(self.ys, middle - half)
+            high = bisect.bisect_right(self.ys, middle + half)
+            for k in range(low, high):
+                d = abs(self.ys[k] - middle) / half
+                level = round((1 - d * d) ** 1.5 * flicker * self.LEVELS + self.rng.uniform(-0.7, 0.7))
+                if level > 0:
+                    want[k] = min(self.LEVELS, level)
+        else:
+            self.band = None
+            self.next_band = now + self.rng.uniform(*BURST_EVERY)
+        for k in set(self.level) | set(want):
+            level = want.get(k, 0)
+            if self.level.get(k, 0) != level:
+                self.shade(k, level)
+        self.level = want
+
+
+# ---------------------------------------------------------------------------
 # The screen
 
 class Screen:
@@ -942,10 +1540,21 @@ class Screen:
             self.fonts[bold, italic] = tkfont.Font(
                 root=root, family=FONT_FAMILY, size=-size,
                 weight="bold" if bold else "normal", slant="italic" if italic else "roman")
-        self.max_lines = KEEP_SCREENS * max(10, height // max(1, font.metrics("linespace")))
-        self.columns = max(20, (width - 2 * PADDING[0]) // max(1, font.measure("0")))
+        # The box the code is in: the whole screen, or with FRAME a part of it,
+        # in a border. The font keeps the size LINES_ON_SCREEN gives the screen.
+        self.border = None
+        box = (0, 0, width, height)
+        if FRAME:
+            box_width = min(width, max(160, round(width * BOX_SIZE[0] / 100)))
+            box_height = min(height, max(120, round(height * BOX_SIZE[1] / 100)))
+            box = ((width - box_width) // 2, (height - box_height) // 2, box_width, box_height)
+            self.border = Border(root, width, height, box)
+        self.box = tk.Frame(root, bg=BACKGROUND, bd=0, highlightthickness=0)
+        self.box.place(x=box[0], y=box[1], width=box[2], height=box[3])
+        self.max_lines = KEEP_SCREENS * max(10, box[3] // max(1, font.metrics("linespace")))
+        self.columns = max(20, (box[2] - 2 * PADDING[0]) // max(1, font.measure("0")))
         self.text = tk.Text(
-            root, bg=BACKGROUND, fg=RAW_COLOR, font=font, wrap="char", bd=0,
+            self.box, bg=BACKGROUND, fg=RAW_COLOR, font=font, wrap="char", bd=0,
             highlightthickness=0, padx=PADDING[0], pady=PADDING[1], cursor="none",
             takefocus=0, blockcursor=True, insertofftime=0,
             insertbackground=BACKGROUND if CURSOR == "none" else RAW_COLOR,
@@ -968,16 +1577,16 @@ class Screen:
         self.last = time.monotonic()
         self.last_typed = self.last
         self.cursor_on = True
-        self.meter = None
-        if SHOW_LOAD:
+        self.status = None
+        if TITLE_BAR or SHOW_LOAD or EFFORT or ACTIVITY:
             meter_size = max(8, round(height / max(1, METER_LINES) / LINE_SPACING))
             meter_font = font if meter_size >= size else tkfont.Font(
                 root=root, family=FONT_FAMILY, size=-meter_size)
-            # A strip of its own along the top, so the code never runs under it.
-            self.meter = tk.Label(root, bg=BACKGROUND, fg=HEADER_COLOR, font=meter_font, bd=0,
-                                  padx=PADDING[0], pady=0, anchor="e")
-            self.meter.pack(side="top", fill="x", pady=(PADDING[1], 0))
+            # A bar or strip of its own along the top, so the code never runs under it.
+            self.status = Status(self.box, meter_font, self.cadence, rng, box[2])
         self.text.pack(fill="both", expand=True)
+        # Last, so they lie on top of everything else.
+        self.scanlines = Scanlines(root, self.border, box, width, height, rng) if SCANLINES else None
         self.history = collections.deque([0.0] * METER_SAMPLES, maxlen=METER_SAMPLES)
         self.emitted = 0
         self.sampled = self.last
@@ -1000,8 +1609,12 @@ class Screen:
         dt, self.last = min(now - self.last, 0.25), now
         self.emitted += self.cadence.drive(self, now, dt)
         self.sweep()
-        if self.meter is not None and now - self.sampled >= METER_SECONDS:
-            self.show_meter(now)
+        if self.status is not None:
+            if SHOW_LOAD and now - self.sampled >= METER_SECONDS:
+                self.show_meter(now)
+            self.status.animate(now, self.item)
+        if self.scanlines is not None:
+            self.scanlines.roll(now)
         self.root.after(FRAME_MS, self.tick)
 
     def show_meter(self, now):
@@ -1010,7 +1623,7 @@ class Screen:
         level, text = self.cadence.meter(speed)
         self.history.append(min(1.0, max(0.0, level)))
         bars = "".join(" ▁▂▃▄▅▆▇█"[round(level * 8)] for level in self.history)
-        self.meter.configure(text=f"{bars}  {text}")
+        self.status.show_load(f"{bars}  {text}")
 
     def blink(self):
         """CURSOR "blink": on and off like an editor's, but steady while typing."""
@@ -1189,8 +1802,23 @@ def take_input(root, tries=30):
             say("couldn't take the keyboard and mouse; another program holds them")
 
 
+def check_colors(root):
+    """Every color setting as #rrggbb (Tk takes names too, like "navy"). Stops
+    with a message at one that isn't a color."""
+    names = [name for name in DEFAULTS if name.endswith(("_COLOR", "BACKGROUND"))]
+    if TITLE_TINT not in (None, "theme"):
+        names.append("TITLE_TINT")
+    for name in names:
+        value = globals()[name]
+        try:
+            r, g, b = root.winfo_rgb(value)
+        except (tk.TclError, TypeError):
+            sys.exit(f"codestream: {name} = {value!r} isn't a color")
+        globals()[name] = "#%02x%02x%02x" % (r >> 8, g >> 8, b >> 8)
+
+
 def main():
-    global quiet, columns
+    global quiet, columns, monitor_info, settings_dir
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
         description="A screensaver that types out source code from folders or git repositories.",
@@ -1238,6 +1866,7 @@ def main():
     else:
         settings_path = os.path.splitext(os.path.abspath(__file__))[0] + ".settings.py"
     file_values = read_settings_file(settings_path, bool(args.settings))
+    settings_dir = os.path.dirname(os.path.abspath(settings_path))
     box = None
     if window_id:
         try:
@@ -1257,11 +1886,13 @@ def main():
             monitor = (number, names[number - 1] if 0 < number <= len(names) else None)
     else:
         monitor = which_monitor(box)
+    monitor_info = monitor
     values = resolve(file_values, monitor, args.preset, args.randomize, dict(args.set))
     globals().update(values)
     where = ("monitor " + " ".join(str(key) for key in monitor if key is not None)
              if any(key is not None for key in monitor) else "no monitor")
-    summary = f"preset {PRESET}{', randomized' if RANDOMIZE else ''}, {where}"
+    summary = (f"preset {PRESET}{', randomized' if RANDOMIZE else ''}"
+               f"{f', theme {THEME}' if THEME else ''}, {where}")
     if args.print_settings:
         print_settings(values, f"codestream settings: {summary}; file: "
                                f"{settings_path if file_values is not None else '(none)'}")
@@ -1288,7 +1919,8 @@ def main():
         root = tk.Tk(className="codestream", **embed)
     except tk.TclError as error:
         sys.exit(f"codestream: can't open the display: {error}")
-    root.configure(bg=BACKGROUND)
+    check_colors(root)
+    root.configure(bg=BORDER_BACKGROUND if FRAME else BACKGROUND)
     started = time.monotonic()
 
     def done(_event=None):

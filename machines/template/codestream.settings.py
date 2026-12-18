@@ -35,8 +35,33 @@
 # TYPING_CPS = 7.0
 # TYPO_RATE = 0.015
 
-# The meter in the top right corner.
+# The load meter, top right.
 # SHOW_LOAD = False
+
+# A theme sets every color at once: "tron", "amber", "phosphor", "ice",
+# "crimson", "synthwave", or "random" for any of them. amber, phosphor and
+# crimson are monochrome, like old terminals.
+# THEME = "phosphor"
+
+# The code in a framed box, BOX_SIZE (its width and height) in % of the
+# screen; the rest is a border. Along the box's top, a title bar: a logo, a
+# title, the host, user, date and time, and the meters.
+# FRAME = True
+# BOX_SIZE = (94, 92)
+# TITLE_BAR = True
+# TITLE = "MY SHOP // {host}"
+# TITLE_LOGO = "~/Pictures/logo.png"
+# TITLE_TINT = "theme"     # the title's and logo's color: "theme", "#rrggbb", or None (the logo's own)
+
+# An old CRT: scan lines over the "box", the "border" or "both", and now and
+# then a washed-out band rolling down the screen.
+# SCANLINES = "both"
+# BURST = True
+
+# Two made-up meters: a "cognitive effort" bar that rises, falls and spikes,
+# and what the developer (or the machine) is doing, in words.
+# EFFORT = True
+# ACTIVITY = True
 
 # Each monitor's own settings, by its number counted from the left (or its
 # output name, "DP-1"). Anything above can go in an entry.

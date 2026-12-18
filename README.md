@@ -400,6 +400,32 @@ sweep once each block (or, typed by hand, each line) is complete. Preset
 `random` picks one of the two and varies its pace and colors, a little
 differently each time.
 
+<img src="docs/codestream-viewer.webp" width="100%" alt="codestream in its viewer: the code in a framed box, a title bar with a logo, the host, user, date and time, a cognitive effort bar and what the developer is doing, under CRT scan lines with a washed-out band rolling down">
+
+Its looks can be switched on one by one (all are off unless set):
+
+- **Themes** (`THEME`): `tron`, `amber`, `phosphor`, `ice`, `crimson`,
+  `synthwave`, or `random`. A theme sets every color at once. `amber`,
+  `phosphor` and `crimson` are monochrome: the highlighting comes out in
+  shades of the one color, like an old terminal. `THEMES` holds them, and a
+  settings file can add its own.
+- **The viewer** (`FRAME`): the code in a box on part of the screen
+  (`BOX_SIZE`, its width and height in % of the screen's), with a border
+  around it: a faint dot grid, rulers, corner marks, and the monitor's name.
+- **The title bar** (`TITLE_BAR`) along the box's top: a logo (`TITLE_LOGO`,
+  any PNG or JPEG), a title (`TITLE`), the host, user, date and time
+  (`TITLE_FIELDS`), and the meters. `TITLE_TINT` colors the title and the
+  logo: `"theme"` (the theme's accent), any `#rrggbb`, or `None` to keep the
+  logo's own colors.
+- **An old CRT** (`SCANLINES`): dark scan lines over the `"box"`, the
+  `"border"` or `"both"`. With `BURST`, a washed-out band rolls down them now
+  and then, as when a camcorder films a CRT out of sync.
+- **Two made-up meters:** `EFFORT`, a "cognitive effort" bar that rises,
+  falls and spikes (higher while the developer thinks than while they type),
+  and `ACTIVITY`, what the developer or the machine is doing, in plain words:
+  "Tracing the control flow", "Reviewing upload.php", "Waiting on I/O".
+  `ACTIVITIES` holds the phrases.
+
 - **What it shows:** `SOURCES`, in the machine's `codestream.settings.py`:
   folders, git URLs, or GitHub `owner/name`, mixed together, one file (or a
   part of a long one) at a time. Repositories are cloned (latest commit only)
